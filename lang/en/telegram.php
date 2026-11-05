@@ -3,10 +3,13 @@
 declare(strict_types=1);
 
 return [
+    'tiktok' => ['error' => 'Could not download TikTok video. Check the link: the video must be public and under 50 MB.'],
     'commands' => [
         'start' => <<<'EOT'
 Hello! 👋
 I'm @scloud_robot — your assistant for finding and downloading tracks.
+
+You can also send YouTube and TikTok video links in private messages.
 
 What I can do:
 

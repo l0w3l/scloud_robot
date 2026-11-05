@@ -43,7 +43,7 @@ return [
             'provider' => 'users',
         ],
         'telegram' => [
-            'driver' => 'telegram',
+            'driver' => 'scdl-telegram',
             'provider' => 'users',
         ],
     ],

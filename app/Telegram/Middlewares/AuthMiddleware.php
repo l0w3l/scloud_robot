@@ -5,46 +5,46 @@ declare(strict_types=1);
 namespace App\Telegram\Middlewares;
 
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Lowel\Telepath\Core\Router\Middleware\AbstractTelegramMiddleware;
 use Lowel\Telepath\Exceptions\UpdateNotFoundInCurrentContextException;
 use Lowel\Telepath\Exceptions\UserNotFoundInCurrentContextException;
 use Lowel\Telepath\Facades\Extrasense;
 
-class AuthMiddleware extends AbstractTelegramMiddleware
+class AuthMiddleware
 {
-    public function handler(): callable
+    public function handle(Request $request, \Closure $next)
     {
-        return static function (callable $callback) {
-            try {
-                /** @var User */
-                $user = Auth::guard('telegram')->user();
+        try {
+            /** @var User */
+            $user = Auth::guard('telegram')->user();
 
-                $tgUser = Extrasense::user();
+            $tgUser = Extrasense::user();
 
-                $user->update([
-                    'first_name' => $tgUser->firstName,
-                    'last_name' => $tgUser->lastName,
-                    'username' => $tgUser->username,
-                ]);
-            } catch (UserNotFoundInCurrentContextException|UpdateNotFoundInCurrentContextException $e) {
-                $tgUser = Extrasense::user();
+            $user->update([
+                'first_name' => $tgUser->firstName,
+                'last_name' => $tgUser->lastName,
+                'username' => $tgUser->username,
+            ]);
+        } catch (UserNotFoundInCurrentContextException|UpdateNotFoundInCurrentContextException $e) {
+            $tgUser = Extrasense::user();
 
-                User::create([
-                    'first_name' => $tgUser->firstName,
-                    'last_name' => $tgUser->lastName,
-                    'username' => $tgUser->username,
-                    'language_code' => $tgUser->languageCode ?? 'en',
-                    'telegram_id' => $tgUser->id,
-                    'is_bot' => $tgUser->isBot,
-                ]);
+            User::create([
+                'first_name' => $tgUser->firstName,
+                'last_name' => $tgUser->lastName,
+                'username' => $tgUser->username,
+                'language_code' => $tgUser->languageCode ?? 'en',
+                'telegram_id' => $tgUser->id,
+                'is_bot' => $tgUser->isBot,
+            ]);
 
-                $user = Auth::guard('telegram')->user();
-            }
+            $user = Auth::guard('telegram')->user();
+        }
 
-            if (! $user->is_bot) {
-                $callback();
-            }
-        };
+        if (! $user->is_bot) {
+            return $next($request);
+        }
+
+        return response(status: 200);
     }
 }

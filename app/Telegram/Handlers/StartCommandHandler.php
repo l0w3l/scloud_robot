@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace App\Telegram\Handlers;
 
-use Lowel\Telepath\Core\Router\Handler\AbstractTelegramHandler;
 use Lowel\Telepath\Facades\SpiritBox;
 
-class StartCommandHandler extends AbstractTelegramHandler
+class StartCommandHandler
 {
-    public function handler(): callable
+    public function __invoke(): void
     {
-        return static function () {
-            SpiritBox::sendMessage(__('telegram.commands.start'));
-        };
+        SpiritBox::sendMessage(__('telegram.commands.start'));
     }
 }

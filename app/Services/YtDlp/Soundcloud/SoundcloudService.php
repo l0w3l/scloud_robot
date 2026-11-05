@@ -8,6 +8,7 @@ use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Services\YtDlp\Utils\Feeder;
 use App\Services\YtDlp\Utils\OutputParser;
+use App\Services\YtDlp\YtDlpBinary;
 use App\Services\YtDlp\YtDlpServiceInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Process;
@@ -25,7 +26,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
 
     public function getInfo(string $url)
     {
-        $processResult = Process::run("yt-dlp -J '".htmlspecialchars($url)."'");
+        $processResult = Process::timeout(120)->run([YtDlpBinary::path(), '--no-playlist', '-J', '--', $url]);
 
         if ($processResult->failed()) {
             throw new BadFormatsException($processResult->errorOutput());
@@ -40,7 +41,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $feeder = new Feeder($parser);
 
         $cmd = [
-            'yt-dlp',
+            YtDlpBinary::path(),
             '--newline',
             '--progress-template',
             // "download:" — это scope, DLJSON — маркер, дальше валидный JSON
@@ -58,10 +59,8 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
 
         $outputPath = null;
 
-        Process::start($cmd)
+        $result = Process::timeout(600)->start($cmd)
             ->wait(function (string $type, string $output) use ($feeder, $callback, &$outputPath): void {
-                $lastCall = null;
-                $throttleMs = 200;
 
                 foreach ($feeder->feed($output, $type) as $event) {
 
@@ -77,6 +76,8 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
                 }
             });
 
+        $result->throw();
+
         if ($outputPath === null) {
             throw new RuntimeException("Failed save file (output path is null). Reason: {$url}");
         }
@@ -89,17 +90,17 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $limit = $offset + $limit;
 
         $cmd = [
-            'yt-dlp',
+            YtDlpBinary::path(),
             '-J',
             '--match-filter',
-            '"duration > 31 & availability != premium_only"',
+            'duration > 31 & availability != premium_only',
             '--playlist-start',
-            $offset + 1,
+            (string) ($offset + 1),
             '--flat-playlist',
-            "\"scsearch{$limit}:{$searchText}\"",
+            "scsearch{$limit}:{$searchText}",
         ];
 
-        $processResult = Process::run(implode(' ', $cmd));
+        $processResult = Process::timeout(120)->run($cmd);
 
         if ($processResult->failed()) {
             throw new BadFormatsException($processResult->errorOutput());
@@ -118,14 +119,14 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
     {
         return Cache::remember('stream:'.md5($trackUrl), 3600, function () use ($trackUrl) {
 
-            $result = Process::run([
-                'yt-dlp',
+            $result = Process::timeout(20)->run([
+                YtDlpBinary::path(),
                 '-g',
                 $trackUrl,
             ]);
 
             if (! $result->successful()) {
-                return null;
+                throw new RuntimeException($result->errorOutput());
             }
 
             return trim($result->output());

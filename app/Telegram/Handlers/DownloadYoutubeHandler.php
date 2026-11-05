@@ -8,29 +8,26 @@ use App\Jobs\Telegram\Youtube\PullMetadataJob;
 use App\Models\YoutubeVideo;
 use App\Services\Telegram\TelegramServiceInterface;
 use App\Telegram\Keyboards\Inline\Youtube\ChoseFormat\ChoseFormatInlineKeyboardFactory;
-use Lowel\Telepath\Core\Router\Handler\AbstractTelegramHandler;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
 
-class DownloadYoutubeHandler extends AbstractTelegramHandler
+class DownloadYoutubeHandler
 {
-    public function handler(): callable
+    public function __invoke(TelegramServiceInterface $telegramService): void
     {
-        return static function (TelegramServiceInterface $telegramService) {
-            $message = Extrasense::message();
+        $message = Extrasense::message();
 
-            $videoUrl = $telegramService->resolveYoutubeLink($message->text ?? '');
+        $videoUrl = $telegramService->resolveYoutubeLink($message->text ?? '');
 
-            if (($existedVideo = $videoUrl) instanceof YoutubeVideo) {
-                SpiritBox::replyMessage(
-                    text: $videoUrl->title,
-                    replyMarkup: (new ChoseFormatInlineKeyboardFactory)->fromVideo($existedVideo)->build()
-                );
+        if (($existedVideo = $videoUrl) instanceof YoutubeVideo) {
+            SpiritBox::replyMessage(
+                text: $videoUrl->title,
+                replyMarkup: (new ChoseFormatInlineKeyboardFactory)->fromVideo($existedVideo)->build()
+            );
 
-                return;
-            } elseif (is_string($videoUrl)) {
-                PullMetadataJob::dispatch(Extrasense::update(), $videoUrl);
-            }
-        };
+            return;
+        } elseif (is_string($videoUrl)) {
+            PullMetadataJob::dispatch(Extrasense::update(), "https://youtu.be/{$videoUrl}")->onQueue('downloads');
+        }
     }
 }

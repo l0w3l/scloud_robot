@@ -7,6 +7,7 @@ namespace App\Services\YtDlp\Youtube;
 use App\Data\YtDlp\Youtube\YoutubeVideoData;
 use App\Services\YtDlp\Utils\Feeder;
 use App\Services\YtDlp\Utils\OutputParser;
+use App\Services\YtDlp\YtDlpBinary;
 use App\Services\YtDlp\YtDlpServiceInterface;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
@@ -29,7 +30,7 @@ class YoutubeMusicService extends YoutubeService implements YtDlpServiceInterfac
         }
 
         $cmd = [
-            'yt-dlp',
+            YtDlpBinary::path(),
             '--newline',
             '--progress-template',
             // "download:" — это scope, DLJSON — маркер, дальше валидный JSON
@@ -47,7 +48,7 @@ class YoutubeMusicService extends YoutubeService implements YtDlpServiceInterfac
             $url,
         ];
 
-        Process::start($cmd)
+        $result = Process::timeout(600)->start($cmd)
             ->wait(function (string $type, string $output) use ($feeder, $callback): void {
                 foreach ($feeder->feed($output, $type) as $event) {
                     logger('yt-dlp event', $event->toArray());
@@ -57,6 +58,8 @@ class YoutubeMusicService extends YoutubeService implements YtDlpServiceInterfac
                     }
                 }
             });
+
+        $result->throw();
 
         return '';
     }

@@ -1,59 +1,130 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# SoundCloud / YouTube / TikTok Telegram bot
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Laravel 12, PHP 8.3, PostgreSQL, Redis, FFmpeg и yt-dlp.
+Бот скачивает SoundCloud и YouTube, ищет треки inline и отправляет
+публичные TikTok-видео по обычной или короткой ссылке в личных сообщениях.
+TikTok-фотоальбомы и inline-поиск TikTok не поддерживаются. Лимит видео — 50 МБ.
+Доступность скачивания зависит от региона сервера и ограничений площадки.
 
-## About Laravel
+## Деплой через Docker Compose
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Нужны Linux-сервер, Git, Docker Engine с Compose v2 и домен с HTTPS.
+Команды выполняются из корня репозитория. HTTPS завершается на внешнем
+reverse proxy, который направляет запросы на порт NGINX_HTTP (например, 8080).
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+1. Подготовить окружение:
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+   ```bash
+   cp .env.example .env
+   cp docker/.env.example docker/.env
+   mkdir -p storage/app/tmp storage/framework/cache storage/framework/sessions storage/framework/views bootstrap/cache
+   ```
 
-## Learning Laravel
+   В `docker/.env` указать HOST_UID/HOST_GID владельца файлов (`id -u`, `id -g`),
+   POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB и NGINX_HTTP.
+   STORAGE_APP по умолчанию указывает на корень проекта относительно `docker/`.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+   В `.env` заполнить:
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+   ```dotenv
+   APP_NAME=ScdlBot
+   APP_ENV=production
+   APP_DEBUG=false
+   APP_URL=https://bot.example.com
+   DB_CONNECTION=pgsql
+   DB_HOST=postgres
+   DB_PORT=5432
+   DB_DATABASE=scdl
+   DB_USERNAME=scdl
+   DB_PASSWORD=replace-with-docker-postgres-password
+   REDIS_HOST=redis
+   CACHE_STORE=redis
+   QUEUE_CONNECTION=redis
+   REDIS_QUEUE_RETRY_AFTER=720
+   DB_QUEUE_RETRY_AFTER=720
+   TELEPATH_TOKEN=replace-with-botfather-token
+   TELEPATH_WEBHOOK_SECRET=replace-with-random-secret
+   TELEPATH_USERNAME=your_bot
+   TELEPATH_STORAGE_CHAT_ID=replace-with-storage-chat-id
+   YTDLP_AUTO_UPDATE=true
+   ```
 
-## Laravel Sponsors
+   Бот должен иметь право отправлять сообщения в TELEPATH_STORAGE_CHAT_ID
+   (хранилище файлов для inline-режима). В BotFather включить inline mode.
+   Для отчётов об ошибках можно заполнить TELEPATH_CHAT_ID_FALLBACK.
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+2. Собрать контейнеры и подготовить приложение:
 
-### Premium Partners
+   ```bash
+   docker compose --env-file docker/.env -f docker/compose.yaml build
+   docker compose --env-file docker/.env -f docker/compose.yaml up -d postgres redis
+   docker compose --env-file docker/.env -f docker/compose.yaml run --rm --entrypoint bash setup -c 'composer install --no-dev --no-interaction --optimize-autoloader && php artisan key:generate'
+   docker compose --env-file docker/.env -f docker/compose.yaml run --rm setup
+   docker compose --env-file docker/.env -f docker/compose.yaml run --rm --entrypoint php setup artisan storage:link
+   docker compose --env-file docker/.env -f docker/compose.yaml run --rm --entrypoint php setup artisan ytdlp:update
+   docker compose --env-file docker/.env -f docker/compose.yaml up -d fpm nginx queue downloads scheduler
+   ```
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+   Перед setup дождаться готовности PostgreSQL (`docker compose ... logs postgres`).
+   Setup устанавливает зависимости, собирает assets, выполняет миграции и кэширование.
+   Файлы storage и bootstrap/cache должны быть доступны на запись HOST_UID/HOST_GID.
 
-## Contributing
+3. Настроить HTTPS reverse proxy и зарегистрировать webhook:
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+   ```bash
+   docker compose --env-file docker/.env -f docker/compose.yaml exec fpm php artisan telegram:webhook
+   docker compose --env-file docker/.env -f docker/compose.yaml exec fpm php artisan telepath:hook:status
+   ```
 
-## Code of Conduct
+   Webhook: `https://bot.example.com/api/webhook`. Проверить `/up`, `/start`,
+   SoundCloud, YouTube и TikTok ссылками. Не запускать polling одновременно с webhook.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Обновление приложения
 
-## Security Vulnerabilities
+Сохранить резервную копию PostgreSQL и `.env`, затем получить новую версию кода.
+Остановить `queue downloads scheduler`, повторить build и `run --rm setup`, затем
+`up -d --force-recreate fpm nginx queue downloads scheduler`. Для отката восстановить код,
+образ и совместимую резервную копию БД; миграции автоматически не откатываются.
+Хранить резервные копии вне сервера. Не удалять каталог данных PostgreSQL.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Логи: `docker compose --env-file docker/.env -f docker/compose.yaml logs --tail=100 queue scheduler`.
+Ошибочные задания: `exec fpm php artisan queue:failed` с тем же compose-префиксом.
 
-## License
+## Обновление yt-dlp
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Scheduler ежедневно в 03:00 (часовой пояс приложения) запускает `ytdlp:update`.
+Команду можно запустить вручную через `exec fpm php artisan ytdlp:update`.
+Скачивается stable-релиз из официального GitHub, проверяются SHA-256 и запуск
+`--version`, затем файл атомарно заменяется в `storage/app/bin/yt-dlp`.
+При ошибке рабочий файл сохраняется, команда возвращает ненулевой код и пишет ошибку в лог.
+Все контейнеры используют общий storage; root для обновления не нужен.
+Необходимы доступ к GitHub и Python 3. Docker-образ также содержит FFmpeg и Deno.
+
+Отключение: `YTDLP_AUTO_UPDATE=false` и повторный setup/config:cache.
+До первой установки используется системный `YTDLP_BINARY` (по умолчанию `yt-dlp`).
+Для возврата к системному бинарнику переместить `storage/app/bin/yt-dlp` за пределы этого пути.
+Зависимости Python/Deno обновляются пересборкой образа.
+См. [официальную инструкцию yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation).
+
+## Проверки
+
+```bash
+composer install
+php artisan test
+vendor/bin/pint --test
+```
+
+Тесты загрузчиков используют подмену процессов и HTTP: они не скачивают реальные видео.
+
+Деплой из GitHub: [инструкция по GitHub Actions](docs/github-actions-deploy.md).
+
+Webhook требует TELEPATH_WEBHOOK_SECRET. После изменения секрета выполнить config:cache
+и `php artisan telegram:webhook`. Эта команда регистрирует наш `/api/webhook` с обработкой через очередь.
+Команда Telepath 1 `telepath:hook:set` регистрирует собственный `/telepath/webhook` с синхронной обработкой.
+
+Проверка рисков и диагностика audio preview: [review-and-preview.md](docs/review-and-preview.md).
+При запуске вне Docker нужен отдельный worker `--queue=downloads` в дополнение к `default`.
+
+Зависимости обновлены: Telepath 1.0.0, Laravel 12.71.0, Bot API SDK 0.22.1.
+Приложение требует PHP 8.3+. Frontend обновлён в совместимых ветках Vite 7 / Tailwind 4.
+После обновления зависимостей очищать старый route cache перед повторным кэшированием.

@@ -12,3 +12,8 @@ Artisan::command('inspire', function () {
 Schedule::call(function () {
     File::cleanDirectory(storage_path('app/tmp'));
 })->hourly();
+
+Schedule::command('ytdlp:update')
+    ->dailyAt('03:00')
+    ->when(fn () => config('ytdlp.auto_update'))
+    ->withoutOverlapping();

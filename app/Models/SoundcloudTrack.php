@@ -153,12 +153,12 @@ class SoundcloudTrack extends Model
         $message = SpiritBox::sendAudio(
             InputFile::fromLocalFile($filePath),
             config('services.telegram.storage_chat_id'),
-            thumbnail: InputFile::fromLocalFile($thumbnail->url),
+            thumbnail: null,
             caption: '@'.Extrasense::profile()->username,
-            replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+            replyMarkup: (new TrackInlineKeyboardFactory)->make([
                 'song_url' => $metadata->page_url,
                 'cover_url' => $cover->url,
-            ])
+            ])->build()
         );
 
         $soundcloudTrack = self::create([
@@ -187,10 +187,10 @@ class SoundcloudTrack extends Model
             $this->file_id,
             caption: '@'.Extrasense::profile()->username,
             replyParameters: new ReplyParameters($context->messageId, $context->chat->id),
-            replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+            replyMarkup: (new TrackInlineKeyboardFactory)->make([
                 'song_url' => $this->page_url,
                 'cover_url' => $cover->url,
-            ])
+            ])->build()
         );
     }
 

@@ -27,7 +27,7 @@ elif [[ "$1" == "dev" ]]; then
     shift
 fi
 
-COMPOSE_FILES="-f docker-compose.yml -f docker-compose.$ENV.yml"
+COMPOSE_FILES="-f compose.yaml -f docker-compose.$ENV.yml"
 ENV_FILES="--env-file .env"
 
 # Add application .env if it exists

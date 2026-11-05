@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\StreamController;
+use App\Jobs\Telegram\HandleUpdateJob;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -8,8 +10,11 @@ Route::get('/', function () {
 });
 
 Route::get('/soundcloud/stream/{hash}', [StreamController::class, 'stream'])
-    ->where('hash', '.*')->name('soundcloud.stream'); // Это позволит проглотить и хэш, и .mp3 в конце
+    ->where('hash', '.*')->middleware('throttle:120,1')->name('soundcloud.stream');
 
-Route::prefix('/soundcloud')->group(function () {
-    Route::options('/stream/{hash}.mp3', [StreamController::class, 'stream']);
+// Keep a stable webhook URL while Telepath's internal routes evolve.
+Route::post('/api/webhook', function (Request $request) {
+    HandleUpdateJob::dispatch($request->getContent());
+
+    return response('', 200);
 });

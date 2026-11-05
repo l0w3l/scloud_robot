@@ -12,10 +12,13 @@ use Lowel\Telepath\Core\Router\Keyboard\KeyboardFactoryInterface;
 
 class TrackInlineKeyboardFactory implements KeyboardFactoryInterface
 {
-    public function make(): KeyboardBuilderInterface
+    public function make(array $args = []): KeyboardBuilderInterface
     {
         $builder = new InlineKeyboardBuilder;
 
-        return $builder->row(new CoverUrlInlineButton, new PageUrlInlineButton);
+        return $builder->row(
+            CoverUrlInlineButton::make()->setUrl($args['cover_url'] ?? $args['song_url']),
+            PageUrlInlineButton::make()->setUrl($args['song_url']),
+        );
     }
 }

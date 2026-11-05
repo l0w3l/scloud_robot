@@ -7,23 +7,20 @@ namespace App\Telegram\Handlers;
 use App\Jobs\Telegram\Soundcloud\UploadTrackJob;
 use App\Models\SoundcloudTrack;
 use App\Services\Telegram\TelegramServiceInterface;
-use Lowel\Telepath\Core\Router\Handler\AbstractTelegramHandler;
 use Lowel\Telepath\Facades\Extrasense;
 
-class DownloadSoundcloudTrackHandler extends AbstractTelegramHandler
+class DownloadSoundcloudTrackHandler
 {
-    public function handler(): callable
+    public function __invoke(TelegramServiceInterface $telegramService): void
     {
-        return static function (TelegramServiceInterface $telegramService): void {
-            $message = Extrasense::message();
+        $message = Extrasense::message();
 
-            $existedTrack = $telegramService->resolveSoundcloudLink($message->text ?? '');
+        $existedTrack = $telegramService->resolveSoundcloudLink($message->text ?? '');
 
-            if ($existedTrack instanceof SoundcloudTrack) {
-                $existedTrack->send();
-            } elseif (is_string($trackUrl = $existedTrack)) {
-                UploadTrackJob::dispatch(Extrasense::update(), $trackUrl);
-            }
-        };
+        if ($existedTrack instanceof SoundcloudTrack) {
+            $existedTrack->send();
+        } elseif (is_string($trackUrl = $existedTrack)) {
+            UploadTrackJob::dispatch(Extrasense::update(), $trackUrl)->onQueue('downloads');
+        }
     }
 }

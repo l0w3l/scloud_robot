@@ -14,6 +14,10 @@ scripts_folder=/usr/local/bin/scripts
 
 log "Starting setup..."
 
+# Drop stale routes before Composer scripts boot the updated SDK.
+# This file is generated and will be rebuilt after installation.
+rm -f /var/www/html/bootstrap/cache/routes-*.php
+
 # Composer
 if [ -f "composer.json" ]; then
     log "Installing composer dependencies..."
@@ -34,7 +38,6 @@ fi
 log "Running Laravel optimizations..."
 cd /var/www/html
 php artisan migrate --force
-php artisan cache:clear
 php artisan config:cache
 php artisan route:cache
 php artisan view:cache

@@ -8,6 +8,7 @@ use App\Data\YtDlp\Youtube\YoutubeVideoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Services\YtDlp\Utils\Feeder;
 use App\Services\YtDlp\Utils\OutputParser;
+use App\Services\YtDlp\YtDlpBinary;
 use App\Services\YtDlp\YtDlpServiceInterface;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
@@ -23,13 +24,11 @@ class YoutubeService extends AbstractService implements YtDlpServiceInterface
 
     public function getInfo(string $url)
     {
-        $processResult = Process::run("yt-dlp -J '".htmlspecialchars($url)."'");
+        $processResult = Process::timeout(120)->run([YtDlpBinary::path(), '--no-playlist', '-J', '--', $url]);
 
         if ($processResult->failed()) {
             throw new BadFormatsException($processResult->errorOutput());
         }
-
-        $output = json_decode($processResult->output(), true);
 
         return YoutubeVideoData::from($processResult->output());
     }
@@ -44,7 +43,7 @@ class YoutubeService extends AbstractService implements YtDlpServiceInterface
         }
 
         $cmd = [
-            'yt-dlp',
+            YtDlpBinary::path(),
             '--newline',
             '--progress-template',
             // "download:" — это scope, DLJSON — маркер, дальше валидный JSON
@@ -60,7 +59,7 @@ class YoutubeService extends AbstractService implements YtDlpServiceInterface
             $url,
         ];
 
-        Process::start($cmd)
+        $result = Process::timeout(600)->start($cmd)
             ->wait(function (string $type, string $output) use ($feeder, $callback): void {
                 foreach ($feeder->feed($output, $type) as $event) {
                     logger('yt-dlp event', $event->toArray());
@@ -70,6 +69,8 @@ class YoutubeService extends AbstractService implements YtDlpServiceInterface
                     }
                 }
             });
+
+        $result->throw();
 
         return '';
     }

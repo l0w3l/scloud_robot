@@ -1,0 +1,70 @@
+<?php
+
+use App\Http\Middleware\VerifyTelegramWebhook;
+use App\Services\FFMpeg\FFMpegService;
+use App\Services\FFMpeg\FFMpegServiceInterface;
+use Illuminate\Http\Request;
+use Illuminate\Process\Exceptions\ProcessFailedException;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Process;
+
+it('rejects invalid and foreign preview URLs without starting processes', function () {
+    Process::fake();
+    foreach (['https://127.0.0.1/private', 'file:///etc/passwd', 'https://soundcloud.com.evil.test/a/b'] as $url) {
+        $this->get('/soundcloud/stream/'.base64_encode($url).'.mp3')->assertNotFound();
+    }
+    Process::assertNothingRan();
+});
+
+it('serves cached previews with matching GET and HEAD headers and byte ranges', function () {
+    $url = 'https://soundcloud.com/test/preview-'.uniqid();
+    $path = FFMpegService::fragmentPath($url);
+    File::ensureDirectoryExists(dirname($path));
+    file_put_contents($path, str_repeat('mp3', 100));
+    Process::fake();
+    $route = '/soundcloud/stream/'.base64_encode($url).'.mp3';
+    try {
+        $this->get($route)->assertOk()->assertHeader('Content-Type', 'audio/mpeg')->assertHeader('Content-Length', '300');
+        $this->head($route)->assertOk()->assertHeader('Content-Length', '300');
+        $this->withHeader('Range', 'bytes=0-9')->get($route)->assertStatus(206)->assertHeader('Content-Range', 'bytes 0-9/300');
+        Process::assertNothingRan();
+    } finally {
+        File::delete($path);
+    }
+});
+
+it('returns a retryable response when preview generation fails', function () {
+    $service = Mockery::mock(FFMpegServiceInterface::class);
+    $service->shouldReceive('getFragmentPath')->once()->andThrow(new RuntimeException('source unavailable'));
+    app()->instance(FFMpegServiceInterface::class, $service);
+    Process::fake(['*' => Process::result(output: 'https://cdn.example.com/audio')]);
+    $route = '/soundcloud/stream/'.base64_encode('https://soundcloud.com/test/failing-preview').'.mp3';
+    $this->get($route)->assertStatus(503)->assertHeader('Retry-After', '5');
+});
+
+it('rejects forged Telegram webhook requests', function () {
+    config(['telepath.hook.secret' => 'test-secret']);
+    $this->postJson('/api/webhook', ['update_id' => 1])->assertForbidden();
+    $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'wrong')->postJson('/api/webhook', [])->assertForbidden();
+});
+
+it('never publishes partial audio when FFmpeg fails', function () {
+    $url = 'https://soundcloud.com/test/atomic-'.uniqid();
+    $path = FFMpegService::fragmentPath($url);
+    Process::fake(function ($process) {
+        file_put_contents(end($process->command), 'partial audio');
+
+        return Process::result(errorOutput: 'conversion failed', exitCode: 1);
+    });
+    expect(fn () => (new FFMpegService)->getFragmentPath($url, 'https://cdn.example.com/audio'))
+        ->toThrow(ProcessFailedException::class);
+    expect(is_file($path))->toBeFalse()->and(glob($path.'.*.tmp'))->toBe([]);
+});
+
+it('allows webhook requests with the configured secret', function () {
+    config(['telepath.hook.secret' => 'test-secret']);
+    $request = Request::create('/api/webhook', 'POST');
+    $request->headers->set('X-Telegram-Bot-Api-Secret-Token', 'test-secret');
+    $response = (new VerifyTelegramWebhook)->handle($request, fn () => response('accepted'));
+    expect($response->getContent())->toBe('accepted');
+});

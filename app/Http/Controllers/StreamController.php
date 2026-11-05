@@ -2,44 +2,44 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\FFMpeg\FFMpegService;
 use App\Services\FFMpeg\FFMpegServiceInterface;
 use App\Services\YtDlp\YtDlpServiceFactory;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 class StreamController extends Controller
 {
     public function stream(string $hash, FFMpegServiceInterface $fFMpegService, YtDlpServiceFactory $ytDlpServiceFactory)
     {
-        $cleanHash = str_replace('.mp3', '', $hash);
-        $url = base64_decode($cleanHash);
-
-        if (request()->isMethod('head')) {
-            return response('', 200)
-                ->header('Content-Type', 'audio/mpeg')
-                ->header('Accept-Ranges', 'bytes');
-        }
-
-        $streamUrl = Cache::remember('stream_link:'.md5($url), 600, function () use ($ytDlpServiceFactory, $url) {
-            return $ytDlpServiceFactory->soundcloud()->streamUrl($url);
-        });
-
-        if (! $streamUrl) {
-            abort(404);
-        }
+        $url = base64_decode(preg_replace('/\.mp3$/', '', $hash), true);
+        abort_unless(is_string($url) && preg_match('~^https://soundcloud\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$~D', $url), 404);
 
         try {
-            $file = $fFMpegService->getFragmentPath($url, $streamUrl, 10);
+            $file = FFMpegService::fragmentPath($url);
+            if (! is_file($file) || filesize($file) === 0) {
+                $key = 'stream:'.md5($url);
+                // Resolve once across simultaneous HEAD/GET requests.
+                $streamUrl = Cache::lock('resolve:'.md5($url), 35)->block(25, fn () => $ytDlpServiceFactory->soundcloud()->streamUrl($url));
+                try {
+                    $file = $fFMpegService->getFragmentPath($url, $streamUrl, 10);
+                } catch (\Throwable $e) {
+                    Cache::forget($key); // A signed CDN URL may have expired.
+                    throw $e;
+                }
+            }
 
+            // BinaryFileResponse handles HEAD, Content-Length and byte ranges.
             return response()->file($file, [
                 'Content-Type' => 'audio/mpeg',
-                'Content-Disposition' => 'inline; filename="track.mp3"',
-                'Accept-Ranges' => 'bytes',
-                'Cache-Control' => 'public, max-age=86400',
+                'Content-Disposition' => 'inline; filename="preview.mp3"',
+                'Cache-Control' => 'public, max-age=3600',
+                'Access-Control-Allow-Origin' => '*',
             ]);
-        } catch (\Exception $e) {
-            \Log::error('FFmpeg Stream Error: '.$e->getMessage());
+        } catch (\Throwable $e) {
+            Log::warning('Audio preview failed', ['url' => $url, 'error' => $e->getMessage()]);
 
-            return abort(500);
+            return response('', 503)->header('Retry-After', '5')->header('Cache-Control', 'no-store');
         }
     }
 }

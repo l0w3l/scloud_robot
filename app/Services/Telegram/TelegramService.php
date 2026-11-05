@@ -11,6 +11,7 @@ use App\Models\SoundcloudSearchTrack;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use App\Services\YtDlp\YtDlpServiceFactory;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Lowel\LaravelServiceMaker\Services\AbstractService;
 use Str;
@@ -43,7 +44,7 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
 
     public function collectYoutubeMetadata(string $videoUrl): ?YoutubeVideoData
     {
-        $videoData = $this->ytDlpServiceFactory->youtube()->getInfo($videoUrl);
+        $videoData = $this->ytDlpServiceFactory->youtube()->getInfo(preg_match('/^[A-Za-z0-9_-]{11}$/', $videoUrl) ? "https://youtu.be/{$videoUrl}" : $videoUrl);
 
         $formats = $videoData->formats;
         $videoData->formats = [];
@@ -166,7 +167,7 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
     public function smartSoundcloudSearch(string $rawText, int $offset, int $limit): array
     {
         /** @var SoundcloudTrackInfoData[] */
-        $tracksFromSearch = $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit);
+        $tracksFromSearch = Cache::remember('scsearch:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 60, fn () => $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit));
 
         $tracks = [];
         foreach ($tracksFromSearch as $track) {

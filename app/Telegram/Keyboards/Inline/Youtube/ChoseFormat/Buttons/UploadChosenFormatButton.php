@@ -22,43 +22,41 @@ class UploadChosenFormatButton extends AbstractCallbackButton
         public null|YoutubeVideoFormatData|YoutubeVideoFormat $format = null,
     ) {}
 
-    public function handle(): callable
+    public function handle(YtDlpServiceFactory $ytDlpServiceFactory): void
     {
-        $callbackDataId = $this->callbackDataId();
+        $callbackDataId = $this->getCallbackDataId();
 
-        return static function (YtDlpServiceFactory $ytDlpServiceFactory) use ($callbackDataId) {
-            $data = Extrasense::update()->callbackQuery->data;
+        $data = Extrasense::update()->callbackQuery->data;
 
-            [$videoId, $formatId] = explode('|||', (str_replace($callbackDataId, '', $data)));
+        [$videoId, $formatId] = explode('|||', (str_replace($callbackDataId, '', $data)));
 
-            $format = YoutubeVideoFormat::whereFormatId($formatId)
-                ->whereHas(
-                    'video',
-                    fn (Builder $builder) => $builder->where('youtube_id', $videoId)
-                )->first();
+        $format = YoutubeVideoFormat::whereFormatId($formatId)
+            ->whereHas(
+                'video',
+                fn (Builder $builder) => $builder->where('youtube_id', $videoId)
+            )->first();
 
-            if ($format) {
-                if ($format->file_id) {
-                    $format->send();
+        if ($format) {
+            if ($format->file_id) {
+                $format->send();
 
-                    SpiritBox::deleteMessage();
-                } else {
-                    SpiritBox::editMessageText(text: __('telegram.youtube.handlers.link.download'));
-
-                    UploadVideoJob::dispatchSync(Extrasense::update(), $format);
-                }
+                SpiritBox::deleteMessage();
             } else {
-                SpiritBox::answerCallbackQuery(Extrasense::update()->inlineQuery->id, __('telegram.youtube.handlers.link.error'));
+                SpiritBox::editMessageText(text: __('telegram.youtube.handlers.link.download'));
+
+                UploadVideoJob::dispatch(Extrasense::update(), $format)->onQueue('downloads');
             }
-        };
+        } else {
+            SpiritBox::answerCallbackQuery(Extrasense::update()->callbackQuery->id, __('telegram.youtube.handlers.link.error'));
+        }
     }
 
-    public function callbackData(array $args = []): int|string|callable
+    public function getCallbackData(): string
     {
         return $this->video->youtube_id.'|||'.$this->format->format_id;
     }
 
-    public function text(array $args = []): int|string|callable
+    public function getText(): string
     {
         $filesize = $this->format->filesize;
         $resolution = $this->format->resolution;

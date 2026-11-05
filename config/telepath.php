@@ -31,6 +31,7 @@ return [
      * Require active queue:work process
      */
     'async' => env('TELEPATH_ASYNC', false),
+    'hook' => ['secret' => env('TELEPATH_WEBHOOK_SECRET')],
 
     /**
      * see @link \Lowel\Telepath\Config\Profile
@@ -55,7 +56,7 @@ return [
             'blacklist' => env('TELEPATH_BANNED', ''),
 
             // will send report about unhandled exceptions to the given chat_id instance (chat or dm)
-            'chat_id_fallback' => (int) env('TELEPATH_CHAT_ID_FALLBACK', null),
+            'chat_id_fallback' => env('TELEPATH_CHAT_ID_FALLBACK') ? (int) env('TELEPATH_CHAT_ID_FALLBACK') : null,
         ],
     ],
 ];

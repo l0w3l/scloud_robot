@@ -9,10 +9,9 @@ use App\Models\User;
 use App\Models\UserSoundcloudTrack;
 use App\Services\Telegram\TelegramServiceInterface;
 use Illuminate\Support\Facades\Auth;
-use Lowel\Telepath\Core\Router\Handler\AbstractTelegramHandler;
 use Lowel\Telepath\Facades\Extrasense;
 
-class ChosenTrackResultHandler extends AbstractTelegramHandler
+class ChosenTrackResultHandler
 {
     const TAG = 'soundcloud_tracks_';
 
@@ -21,26 +20,24 @@ class ChosenTrackResultHandler extends AbstractTelegramHandler
         return self::TAG.'.+';
     }
 
-    public function handler(): callable
+    public function __invoke(TelegramServiceInterface $telegramService): void
     {
-        return static function (TelegramServiceInterface $telegramService) {
-            $chosenResult = Extrasense::update()->chosenInlineResult;
-            $id = $chosenResult->resultId;
+        $chosenResult = Extrasense::update()->chosenInlineResult;
+        $id = $chosenResult->resultId;
 
-            $trackId = str_replace(self::TAG, '', $id);
+        $trackId = str_replace(self::TAG, '', $id);
 
-            $track = SoundcloudTrack::whereSoundcloudId($trackId)
-                ->first();
-            /** @var User */
-            $user = Auth::guard('telegram')->user();
+        $track = SoundcloudTrack::whereSoundcloudId($trackId)
+            ->first();
+        /** @var User */
+        $user = Auth::guard('telegram')->user();
 
-            if ($user->soundcloudTracks()->where('soundcloud_tracks.id', $track->id)->doesntExist()) {
-                $track->users()->attach($user);
-            }
+        if ($user->soundcloudTracks()->where('soundcloud_tracks.id', $track->id)->doesntExist()) {
+            $track->users()->attach($user);
+        }
 
-            UserSoundcloudTrack::where('user_id', $user->id)
-                ->where('soundcloud_track_id', $track->id)
-                ->touch();
-        };
+        UserSoundcloudTrack::where('user_id', $user->id)
+            ->where('soundcloud_track_id', $track->id)
+            ->touch();
     }
 }

@@ -6,14 +6,13 @@ namespace App\Telegram\Handlers\Inline;
 
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\TooLargeFileForDownloadException;
+use App\Models\SoundcloudSearchTrack;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use App\Models\YoutubeVideoFormat;
 use App\Services\Telegram\TelegramServiceInterface;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
-use Lowel\Telepath\Core\Router\Handler\AbstractTelegramHandler;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
 use Phptg\BotApi\FailResult;
@@ -25,50 +24,47 @@ use Phptg\BotApi\Type\Inline\InlineQueryResultCachedVideo;
 use Phptg\BotApi\Type\Inline\InlineQueryResultsButton;
 use Phptg\BotApi\Type\Inline\InputTextMessageContent;
 
-class SearchTracksHandler extends AbstractTelegramHandler
+class SearchTracksHandler
 {
     const LIMIT = 20;
 
-    public function handler(): callable
+    public function __invoke(TelegramServiceInterface $telegramService): void
     {
-        return static function (TelegramServiceInterface $telegramService): void {
-            $inlineQuery = Extrasense::update()->inlineQuery;
+        $inlineQuery = Extrasense::update()->inlineQuery;
 
-            $existedTrack = $telegramService->resolveSoundcloudLink($inlineQuery->query);
+        $existedTrack = $telegramService->resolveSoundcloudLink($inlineQuery->query);
 
-            dump($existedTrack);
-            if ($existedTrack !== null) {
-                self::handleSoundcloudSearchQuery($telegramService, $existedTrack);
+        if ($existedTrack !== null) {
+            self::handleSoundcloudSearchQuery($telegramService, $existedTrack);
 
-                return;
-            }
+            return;
+        }
 
-            $youtubeVideo = $telegramService->resolveYoutubeLink($inlineQuery->query);
+        $youtubeVideo = $telegramService->resolveYoutubeLink($inlineQuery->query);
 
-            if ($youtubeVideo !== null) {
-                self::handleYoutubeSearchQuery($telegramService, $youtubeVideo);
+        if ($youtubeVideo !== null) {
+            self::handleYoutubeSearchQuery($telegramService, $youtubeVideo);
 
-                return;
-            }
+            return;
+        }
 
-            $rawText = strtolower($inlineQuery->query);
+        $rawText = strtolower($inlineQuery->query);
 
-            if (empty($rawText)) {
-                $user = Auth::guard('telegram')->user();
+        if (empty($rawText)) {
+            $user = Auth::guard('telegram')->user();
 
-                $tracksByUser = $user->soundcloudTracks()
-                    ->offset((int) $inlineQuery->offset)
-                    ->limit(self::LIMIT)
-                    ->latest('user_soundcloud_tracks.updated_at')
-                    ->get();
+            $tracksByUser = $user->soundcloudTracks()
+                ->offset((int) $inlineQuery->offset)
+                ->limit(self::LIMIT)
+                ->latest('user_soundcloud_tracks.updated_at')
+                ->get();
 
-                self::answerInlineQuerySoundcloud($tracksByUser->all());
-            } else {
-                $tracksFromSearch = $telegramService->smartSoundcloudSearch($rawText, (int) $inlineQuery->offset, self::LIMIT);
+            self::answerInlineQuerySoundcloud($tracksByUser->all());
+        } else {
+            $tracksFromSearch = $telegramService->smartSoundcloudSearch($rawText, (int) $inlineQuery->offset, self::LIMIT);
 
-                self::answerInlineQuerySoundcloud($tracksFromSearch);
-            }
-        };
+            self::answerInlineQuerySoundcloud($tracksFromSearch);
+        }
     }
 
     private static function handleSoundcloudSearchQuery(TelegramServiceInterface $telegramService, SoundcloudTrack|string $existedTrack): void
@@ -84,13 +80,16 @@ class SearchTracksHandler extends AbstractTelegramHandler
 
             if ($existedTrack = SoundcloudTrack::whereSoundcloudId($metadata->soundcloud_id)->first()) {
                 self::answerInlineQuerySoundcloud($existedTrack);
+
+                return;
             }
 
-            DB::transaction(function () use ($metadata, $telegramService, $trackUrl): void {
-                $track = $telegramService->downloadSoundcloudTrack($trackUrl, $metadata);
-
-                self::answerInlineQuerySoundcloud($track);
-            });
+            SoundcloudSearchTrack::updateOrCreate(
+                ['soundcloud_id' => $metadata->soundcloud_id],
+                ['webpage_url' => $trackUrl],
+            );
+            $metadata->webpage_url = $trackUrl;
+            self::answerInlineQuerySoundcloud($metadata);
         }
     }
 
@@ -129,10 +128,10 @@ class SearchTracksHandler extends AbstractTelegramHandler
                 id: 'soundcloud_tracks_'.$trackInfo->soundcloud_id,
                 audioFileId: $trackInfo->file_id,
                 caption: '@'.Extrasense::profile()->username,
-                replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $trackInfo->page_url,
                     'cover_url' => $trackInfo->thumbnails()->latest()->first()->url,
-                ]),
+                ])->build(),
             );
         } else {
             return new InlineQueryResultAudio(
@@ -141,10 +140,10 @@ class SearchTracksHandler extends AbstractTelegramHandler
                 title: $trackInfo->track,
                 performer: $trackInfo->uploader,
                 audioDuration: 10,
-                replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $trackInfo->webpage_url,
                     'cover_url' => $trackInfo->thumbnails->toCollection()->last()->url,
-                ]), // Telegram поймет, что это короткий фрагмент
+                ])->build(), // Telegram поймет, что это короткий фрагмент
 
                 inputMessageContent: new InputTextMessageContent(
                     __('telegram.soundcloud.inline.chosen.initial')
@@ -185,10 +184,10 @@ class SearchTracksHandler extends AbstractTelegramHandler
                     id: 'youtube_link_format_'.$videoFormat->id,
                     audioFileId: $videoFormat->file_id,
                     caption: '@'.Extrasense::profile()->username,
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => Extrasense::update()->inlineQuery->query,
                         'cover_url' => $videoFormat->video->thumbnail,
-                    ]),
+                    ])->build(),
                 );
             } else {
                 return new InlineQueryResultCachedVideo(
@@ -196,10 +195,10 @@ class SearchTracksHandler extends AbstractTelegramHandler
                     videoFileId: $videoFormat->file_id,
                     title: $videoFormat->video->title,
                     caption: '@'.Extrasense::profile()->username,
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => Extrasense::update()->inlineQuery->query,
                         'cover_url' => $videoFormat->video->thumbnail,
-                    ]),
+                    ])->build(),
                 );
             }
         } else {
@@ -217,10 +216,10 @@ class SearchTracksHandler extends AbstractTelegramHandler
                 inputMessageContent: new InputTextMessageContent(
                     __('telegram.soundcloud.inline.chosen.initial')
                 ),
-                replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $videoFormat->video->url(),
                     'cover_url' => $videoFormat->video->thumbnail,
-                ]),
+                ])->build(),
             );
         }
     }

@@ -7,12 +7,12 @@ namespace App\Telegram\Handlers\Inline;
 use App\Jobs\Telegram\Youtube\UploadVideoAsInlineJob;
 use App\Models\YoutubeVideoFormat;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
-use Lowel\Telepath\Core\Router\Handler\AbstractTelegramHandler;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
+use Phptg\BotApi\Type\InputMediaAudio;
 use Phptg\BotApi\Type\InputMediaVideo;
 
-class ChosenYoutubeLinkResultHandler extends AbstractTelegramHandler
+class ChosenYoutubeLinkResultHandler
 {
     const TAG = 'youtube_link_format_';
 
@@ -21,32 +21,36 @@ class ChosenYoutubeLinkResultHandler extends AbstractTelegramHandler
         return self::TAG.'.+';
     }
 
-    public function handler(): callable
+    public function __invoke(): void
     {
-        return static function () {
 
-            $chosenResult = Extrasense::update()->chosenInlineResult;
+        $chosenResult = Extrasense::update()->chosenInlineResult;
 
-            $id = $chosenResult->resultId;
+        $id = $chosenResult->resultId;
 
-            $videoFormatId = str_replace(self::TAG, '', $id);
+        $videoFormatId = str_replace(self::TAG, '', $id);
 
-            $videoFormat = YoutubeVideoFormat::find($videoFormatId);
+        $videoFormat = YoutubeVideoFormat::find($videoFormatId);
 
-            if ($videoFormat->file_id) {
-                SpiritBox::editMessageMedia(
-                    media: new InputMediaVideo($videoFormat->file_id),
-                    inlineMessageId: $chosenResult->inlineMessageId,
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
-                        'song_url' => $videoFormat->video->url(),
-                        'cover_url' => $videoFormat->video->thumbnail,
-                    ]),
-                );
+        if ($videoFormat === null || $chosenResult->inlineMessageId === null) {
+            return;
+        }
 
-                return;
-            }
+        if ($videoFormat->file_id) {
+            SpiritBox::editMessageMedia(
+                media: $videoFormat->resolution === 'audio only'
+                    ? new InputMediaAudio($videoFormat->file_id)
+                    : new InputMediaVideo($videoFormat->file_id),
+                inlineMessageId: $chosenResult->inlineMessageId,
+                replyMarkup: (new TrackInlineKeyboardFactory)->make([
+                    'song_url' => $videoFormat->video->url(),
+                    'cover_url' => $videoFormat->video->thumbnail,
+                ])->build(),
+            );
 
-            UploadVideoAsInlineJob::dispatch(Extrasense::update(), $videoFormat);
-        };
+            return;
+        }
+
+        UploadVideoAsInlineJob::dispatch(Extrasense::update(), $videoFormat)->onQueue('downloads');
     }
 }

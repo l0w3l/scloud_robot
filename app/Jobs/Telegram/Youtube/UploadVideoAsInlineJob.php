@@ -72,7 +72,7 @@ class UploadVideoAsInlineJob implements ShouldQueue
                     audio: InputFile::fromLocalFile($this->youtubeVideoFormat->path()),
                     caption: '@'.Extrasense::profile()->username,
                     duration: $this->youtubeVideoFormat->video->duration,
-                    thumbnail: InputFile::fromLocalFile($this->youtubeVideoFormat->video->thumbnail),
+                    thumbnail: null,
                 );
 
                 $this->youtubeVideoFormat->update(['file_id' => $message->audio->fileId]);
@@ -80,10 +80,10 @@ class UploadVideoAsInlineJob implements ShouldQueue
                 SpiritBox::editMessageMedia(
                     media: new InputMediaAudio($message->audio->fileId),
                     inlineMessageId: $chosenResult->inlineMessageId,
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => $this->youtubeVideoFormat->video->url(),
                         'cover_url' => $this->youtubeVideoFormat->video->thumbnail,
-                    ]),
+                    ])->build(),
                 );
             } else {
                 $message = SpiritBox::sendVideo(
@@ -92,7 +92,7 @@ class UploadVideoAsInlineJob implements ShouldQueue
                     duration: $this->youtubeVideoFormat->video->duration,
                     width: $this->youtubeVideoFormat->width,
                     height: $this->youtubeVideoFormat->height,
-                    thumbnail: InputFile::fromLocalFile($this->youtubeVideoFormat->video->thumbnail),
+                    thumbnail: null,
                     caption: '@'.Extrasense::profile()->username,
                 );
 
@@ -101,10 +101,10 @@ class UploadVideoAsInlineJob implements ShouldQueue
                 SpiritBox::editMessageMedia(
                     media: new InputMediaVideo($message->video->fileId),
                     inlineMessageId: $chosenResult->inlineMessageId,
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => $this->youtubeVideoFormat->video->url(),
                         'cover_url' => $this->youtubeVideoFormat->video->thumbnail,
-                    ]),
+                    ])->build(),
                 );
             }
 

@@ -68,7 +68,7 @@ class UploadVideoJob implements ShouldQueue
                     audio: InputFile::fromLocalFile($this->youtubeVideoFormat->path()),
                     caption: '@'.Extrasense::profile()->username,
                     duration: $this->youtubeVideoFormat->video->duration,
-                    thumbnail: InputFile::fromLocalFile($this->youtubeVideoFormat->video->thumbnail),
+                    thumbnail: null,
                 );
             } else {
                 $message = SpiritBox::sendVideo(
@@ -76,7 +76,7 @@ class UploadVideoJob implements ShouldQueue
                     duration: $this->youtubeVideoFormat->video->duration,
                     width: $this->youtubeVideoFormat->width,
                     height: $this->youtubeVideoFormat->height,
-                    thumbnail: InputFile::fromLocalFile($this->youtubeVideoFormat->video->thumbnail),
+                    thumbnail: null,
                     caption: '@'.Extrasense::profile()->username,
                 );
             }

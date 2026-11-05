@@ -52,10 +52,10 @@ class UploadTrackAsInlineJob implements ShouldQueue
                 SpiritBox::editMessageCaption(
                     inlineMessageId: $chosenResult->inlineMessageId,
                     caption: __('telegram.soundcloud.inline.chosen.error'),
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => $this->trackUrl,
                         'cover_url' => $this->trackUrl,
-                    ]),
+                    ])->build(),
                 );
 
                 return;
@@ -65,10 +65,10 @@ class UploadTrackAsInlineJob implements ShouldQueue
                 SpiritBox::editMessageMedia(
                     inlineMessageId: $chosenResult->inlineMessageId,
                     media: new InputMediaAudio($existedTrack->file_id),
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => $existedTrack->page_url,
                         'cover_url' => $existedTrack->thumbnails->last()->url,
-                    ]),
+                    ])->build(),
                 );
 
                 return;
@@ -103,10 +103,10 @@ class UploadTrackAsInlineJob implements ShouldQueue
                 SpiritBox::editMessageMedia(
                     inlineMessageId: $chosenResult->inlineMessageId,
                     media: new InputMediaAudio($track->file_id),
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make()->build([
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => $this->trackUrl,
                         'cover_url' => $metadata->thumbnails->toCollection()->last()->url,
-                    ]),
+                    ])->build(),
                 );
             });
         });

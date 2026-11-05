@@ -6,4 +6,4 @@ bash "$scripts_folder"/wait_setup.sh
 
 cd /var/www/html
 echo "[$(date +'%Y-%m-%d %H:%M:%S')] Starting Laravel Queue Worker..."
-php artisan queue:work --verbose --tries=3 --timeout=90
+exec php artisan queue:work --queue="${WORKER_QUEUES:-default}" --verbose --tries=3 --timeout=660
