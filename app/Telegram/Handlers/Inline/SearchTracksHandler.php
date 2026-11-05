@@ -11,6 +11,8 @@ use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use App\Models\YoutubeVideoFormat;
 use App\Services\Telegram\TelegramServiceInterface;
+use App\Services\Telegram\TiktokInlineService;
+use App\Services\YtDlp\Tiktok\TiktokService;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
 use Illuminate\Support\Facades\Auth;
 use Lowel\Telepath\Facades\Extrasense;
@@ -31,6 +33,18 @@ class SearchTracksHandler
     public function __invoke(TelegramServiceInterface $telegramService): void
     {
         $inlineQuery = Extrasense::update()->inlineQuery;
+
+        $tiktokUrl = app(TiktokService::class)->resolveLink($inlineQuery->query);
+        if ($tiktokUrl !== null) {
+            SpiritBox::answerInlineQuery(
+                inlineQueryId: $inlineQuery->id,
+                results: [app(TiktokInlineService::class)->result($tiktokUrl)],
+                cacheTime: 5,
+                isPersonal: true,
+            );
+
+            return;
+        }
 
         $existedTrack = $telegramService->resolveSoundcloudLink($inlineQuery->query);
 

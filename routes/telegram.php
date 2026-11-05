@@ -6,6 +6,7 @@ use App\Telegram\Handlers\DownloadSoundcloudTrackHandler;
 use App\Telegram\Handlers\DownloadTiktokHandler;
 use App\Telegram\Handlers\DownloadYoutubeHandler;
 use App\Telegram\Handlers\Inline\ChosenSearchTrackResultHandler;
+use App\Telegram\Handlers\Inline\ChosenTiktokLinkResultHandler;
 use App\Telegram\Handlers\Inline\ChosenTrackResultHandler;
 use App\Telegram\Handlers\Inline\ChosenYoutubeLinkResultHandler;
 use App\Telegram\Handlers\Inline\SearchTracksHandler;
@@ -23,5 +24,6 @@ Telepath::group(['middleware' => [AuthMiddleware::class]], function () {
     Telepath::onInlineQueryChosenResult([ChosenTrackResultHandler::class, '__invoke'], 'soundcloud_tracks_.*');
     Telepath::onInlineQueryChosenResult([ChosenSearchTrackResultHandler::class, '__invoke'], 'soundcloud_search_tracks_.*');
     Telepath::onInlineQueryChosenResult([ChosenYoutubeLinkResultHandler::class, '__invoke'], 'youtube_link_format_.*');
+    Telepath::onInlineQueryChosenResult([ChosenTiktokLinkResultHandler::class, '__invoke'], 'tiktok_download_[a-f0-9]{48}');
     Telepath::button(UploadChosenFormatButton::class);
 });

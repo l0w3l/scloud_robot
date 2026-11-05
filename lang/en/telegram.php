@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 return [
-    'tiktok' => ['error' => 'Could not download TikTok video. Check the link: the video must be public and under 50 MB.'],
+    'tiktok' => ['inline' => ['title' => 'Download TikTok video', 'description' => 'Select this result to download and send a video up to 50 MB.', 'loading' => 'Downloading TikTok video…'], 'error' => 'Could not download TikTok video. Check the link: the video must be public and under 50 MB.'],
     'commands' => [
         'start' => <<<'EOT'
 Hello! 👋
