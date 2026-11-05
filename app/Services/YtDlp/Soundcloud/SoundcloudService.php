@@ -7,6 +7,7 @@ namespace App\Services\YtDlp\Soundcloud;
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
+use App\Services\Telegram\Inline\InlineSourceProcess;
 use App\Services\YtDlp\Utils\Feeder;
 use App\Services\YtDlp\Utils\OutputParser;
 use App\Services\YtDlp\YtDlpBinary;
@@ -27,7 +28,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
 
     public function getInfo(string $url)
     {
-        $processResult = Process::timeout(120)->run([YtDlpBinary::path(), '--no-playlist', '-J', '--', $url]);
+        $processResult = app(InlineSourceProcess::class)->run([YtDlpBinary::path(), '--cache-dir', storage_path('app/yt-dlp-cache'), '--no-playlist', '-J', '--', $url]);
 
         if ($processResult->failed()) {
             if (str_contains(strtolower($processResult->errorOutput()), 'drm protected')) {
@@ -45,7 +46,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $feeder = new Feeder($parser);
 
         $cmd = [
-            YtDlpBinary::path(),
+            YtDlpBinary::path(), '--cache-dir', storage_path('app/yt-dlp-cache'),
             '--newline',
             '--progress-template',
             // "download:" — это scope, DLJSON — маркер, дальше валидный JSON
@@ -97,7 +98,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $limit = $offset + $limit;
 
         $cmd = [
-            YtDlpBinary::path(),
+            YtDlpBinary::path(), '--cache-dir', storage_path('app/yt-dlp-cache'),
             '-J',
             '--match-filter',
             'duration > 31 & availability != premium_only',
@@ -107,7 +108,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
             "scsearch{$limit}:{$searchText}",
         ];
 
-        $processResult = Process::timeout(120)->run($cmd);
+        $processResult = app(InlineSourceProcess::class)->run($cmd);
 
         if ($processResult->failed()) {
             if (str_contains(strtolower($processResult->errorOutput()), 'drm protected')) {
@@ -130,7 +131,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         return Cache::remember('stream:'.md5($trackUrl), 3600, function () use ($trackUrl) {
 
             $result = Process::timeout(20)->run([
-                YtDlpBinary::path(),
+                YtDlpBinary::path(), '--cache-dir', storage_path('app/yt-dlp-cache'),
                 '-g',
                 $trackUrl,
             ]);

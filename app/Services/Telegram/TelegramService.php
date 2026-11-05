@@ -10,6 +10,7 @@ use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudSearchTrack;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
+use App\Services\Telegram\Inline\InlineRequestContext;
 use App\Services\YtDlp\YtDlpServiceFactory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -107,7 +108,7 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
             } else {
                 $response = Http::withOptions([
                     'allow_redirects' => false,
-                ])->get($shortUrl);
+                ])->connectTimeout(1)->timeout(app(InlineRequestContext::class)->sourceTimeout(10))->get($shortUrl);
 
                 $directLink = $response->header('Location');
 
@@ -124,7 +125,7 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
         } else {
             $trackUrl = Str::of($rawText)->match('/https:\/\/soundcloud\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?=[?#\s]|$)/')->value();
 
-            if ($existedTrack = SoundcloudTrack::wherePageUrl($trackUrl)->first()) {
+            if ($trackUrl !== '' && ($existedTrack = SoundcloudTrack::wherePageUrl($trackUrl)->first())) {
                 return $existedTrack;
             }
         }
@@ -169,21 +170,16 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
         /** @var SoundcloudTrackInfoData[] */
         $tracksFromSearch = Cache::remember('scsearch:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 60, fn () => $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit));
 
-        $tracks = [];
-        foreach ($tracksFromSearch as $track) {
-            $searchTrack = SoundcloudSearchTrack::createOrFirst([
-                'soundcloud_id' => $track->soundcloud_id,
-            ], [
-                'webpage_url' => $track->webpage_url,
-            ]);
-
-            if ($searchTrack->soundcloudTrack()->exists()) {
-                $tracks[] = $searchTrack->soundcloudTrack;
-            } else {
-                $tracks[] = $track;
-            }
+        if ($tracksFromSearch === []) {
+            return [];
         }
+        SoundcloudSearchTrack::upsert(array_map(fn ($track) => [
+            'soundcloud_id' => $track->soundcloud_id,
+            'webpage_url' => $track->webpage_url,
+        ], $tracksFromSearch), ['soundcloud_id'], ['webpage_url']);
+        $cached = SoundcloudTrack::whereIn('soundcloud_id', array_map(fn ($track) => $track->soundcloud_id, $tracksFromSearch))
+            ->whereNotNull('file_id')->with('thumbnails')->get()->keyBy('soundcloud_id');
 
-        return $tracks;
+        return array_map(fn ($track) => $cached->get($track->soundcloud_id) ?? $track, $tracksFromSearch);
     }
 }

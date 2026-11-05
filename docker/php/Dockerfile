@@ -54,6 +54,7 @@ RUN docker-php-ext-install \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Добавляем путь к venv в PATH
+ENV FPM_WEB_WORKERS=12
 ENV PATH="/opt/venv/bin:$PATH"
 
 # Install Composer

@@ -3,9 +3,13 @@
 namespace App\Providers;
 
 use App\Auth\TelegramGuard;
+use App\Services\Telegram\Inline\InlineApiTransport;
+use App\Services\Telegram\Inline\InlineRequestContext;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Lowel\Telepath\Facades\Extrasense;
+use Phptg\BotApi\TelegramBotApi;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -14,7 +18,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(InlineRequestContext::class);
     }
 
     /**
@@ -22,6 +26,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $this->app->bind(TelegramBotApi::class, function () {
+            $inline = app(InlineRequestContext::class)->active();
+
+            return new TelegramBotApi(
+                token: Extrasense::profile()->token,
+                baseUrl: config('telepath.base_uri'),
+                transport: $inline ? app(InlineApiTransport::class) : null,
+                logger: $inline ? null : logger(),
+            );
+        });
         // Inline media URLs must stay public HTTPS behind a TLS reverse proxy.
         if ($this->app->isProduction() && str_starts_with(config('app.url'), 'https://')) {
             URL::forceRootUrl(config('app.url'));

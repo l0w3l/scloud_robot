@@ -6,6 +6,7 @@ namespace App\Services\YtDlp\Youtube;
 
 use App\Data\YtDlp\Youtube\YoutubeVideoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
+use App\Services\Telegram\Inline\InlineSourceProcess;
 use App\Services\YtDlp\Utils\Feeder;
 use App\Services\YtDlp\Utils\OutputParser;
 use App\Services\YtDlp\YtDlpBinary;
@@ -24,7 +25,7 @@ class YoutubeService extends AbstractService implements YtDlpServiceInterface
 
     public function getInfo(string $url)
     {
-        $processResult = Process::timeout(120)->run([YtDlpBinary::path(), '--no-playlist', '-J', '--', $url]);
+        $processResult = app(InlineSourceProcess::class)->run([YtDlpBinary::path(), '--cache-dir', storage_path('app/yt-dlp-cache'), '--no-playlist', '-J', '--', $url]);
 
         if ($processResult->failed()) {
             throw new BadFormatsException($processResult->errorOutput());
@@ -43,7 +44,7 @@ class YoutubeService extends AbstractService implements YtDlpServiceInterface
         }
 
         $cmd = [
-            YtDlpBinary::path(),
+            YtDlpBinary::path(), '--cache-dir', storage_path('app/yt-dlp-cache'),
             '--newline',
             '--progress-template',
             // "download:" — это scope, DLJSON — маркер, дальше валидный JSON

@@ -15,6 +15,10 @@ class HandleUpdateJob implements ShouldQueue
 
     public function handle(TelegramDispatcher $dispatcher): void
     {
-        $dispatcher->dispatch(Update::fromJson($this->json));
+        $update = Update::fromJson($this->json);
+        // Drain legacy jobs without replaying query IDs that expired while queued.
+        if ($update->inlineQuery === null) {
+            $dispatcher->dispatch($update);
+        }
     }
 }

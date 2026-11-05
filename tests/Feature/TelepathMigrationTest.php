@@ -9,12 +9,12 @@ use Illuminate\Support\Facades\Bus;
 use Lowel\Telepath\Core\Router\TelegramDispatcher;
 use Phptg\BotApi\Type\Update\Update;
 
-it('accepts authenticated webhook updates into the queue', function () {
+it('handles authenticated webhook updates without queueing the update', function () {
     config(['telepath.hook.secret' => 'test-secret']);
     Bus::fake();
     $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'test-secret')
         ->postJson('/api/webhook', ['update_id' => 42])->assertOk();
-    Bus::assertDispatched(HandleUpdateJob::class);
+    Bus::assertNotDispatched(HandleUpdateJob::class);
 });
 
 it('routes a TikTok message with Telepath 1 and dispatches a download', function () {

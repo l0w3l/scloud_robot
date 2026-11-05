@@ -29,7 +29,7 @@ class AuthMiddleware
         } catch (UserNotFoundInCurrentContextException|UpdateNotFoundInCurrentContextException $e) {
             $tgUser = Extrasense::user();
 
-            User::create([
+            User::firstOrCreate(['telegram_id' => $tgUser->id], [
                 'first_name' => $tgUser->firstName,
                 'last_name' => $tgUser->lastName,
                 'username' => $tgUser->username,

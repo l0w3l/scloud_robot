@@ -108,13 +108,18 @@ Concurrency GitHub не отменяет текущий deployment при нов
 
 Telepath 1.0 использует новый API: handlers перенесены на методы контроллеров,
 middleware — на Laravel handle(), клавиатуры — на getters/setters. Наш `/api/webhook`
-сохранён и использует очередь. TELEPATH_HOOK_ASYNC больше не нужен.
+сохранён и обрабатывает inline синхронно, без очереди. TELEPATH_HOOK_ASYNC больше не нужен.
 
-Новый сервис `downloads` обязателен: `queue` обслуживает входящие updates,
-`downloads` — длительные загрузки. Вне Docker запускать два процесса:
-`php artisan queue:work --queue=default --timeout=660` и
-`php artisan queue:work --queue=downloads --timeout=660`.
-На обоих соединениях retry_after должен быть больше timeout, здесь 720 секунд.
+Сервис `downloads` обязателен: он обслуживает загрузки/подготовку файлов.
+Новые updates обрабатываются сразу в webhook. Вне Docker нужен процесс
+`php artisan queue:work --queue=downloads --sleep=0 --timeout=660` с Redis
+block_for=5 и retry_after=720. Сервис `queue` оставлен для завершения старых
+заданий default; старые inline-запросы он не переотправляет.
+
+При переходе на синхронный inline пересобрать PHP-образ и пересоздать fpm, nginx,
+queue и downloads, выполнить setup для config/routes cache. Одного restart недостаточно:
+Nginx отправляет preview-запросы на новый FPM-порт 9001. Основной пул 9000
+использует FPM_WEB_WORKERS (по умолчанию 12), preview-пул ограничен 2 процессами.
 
 При первом переходе на Redis volume пересоздание старого контейнера без volume
 может потерять его очереди. Сначала остановить приём updates и дождаться пустой

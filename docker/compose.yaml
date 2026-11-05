@@ -18,6 +18,8 @@ services:
     build:
       context: ./php
     user: "${HOST_UID}:${HOST_GID}"
+    environment:
+      FPM_WEB_WORKERS: "${FPM_WEB_WORKERS:-12}"
     networks:
       - backend
     volumes:
@@ -61,6 +63,7 @@ services:
     volumes:
       - "${STORAGE_APP}:/var/www/html"
 
+  # Compatibility worker for jobs queued before synchronous webhooks were deployed.
   queue:
     build:
       context: ./php

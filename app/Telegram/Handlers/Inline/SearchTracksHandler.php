@@ -5,18 +5,21 @@ declare(strict_types=1);
 namespace App\Telegram\Handlers\Inline;
 
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
+use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudSearchTrack;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use App\Models\YoutubeVideoFormat;
+use App\Services\Telegram\Inline\InlineAnswer;
 use App\Services\Telegram\TelegramServiceInterface;
 use App\Services\Telegram\TiktokInlineService;
 use App\Services\YtDlp\Tiktok\TiktokService;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Lowel\Telepath\Facades\Extrasense;
-use Lowel\Telepath\Facades\SpiritBox;
 use Phptg\BotApi\FailResult;
 use Phptg\BotApi\Type\Inline\InlineQueryResult;
 use Phptg\BotApi\Type\Inline\InlineQueryResultArticle;
@@ -33,10 +36,16 @@ class SearchTracksHandler
     public function __invoke(TelegramServiceInterface $telegramService): void
     {
         $inlineQuery = Extrasense::update()->inlineQuery;
+        $rawText = mb_strtolower(trim($inlineQuery->query));
+        if ($rawText !== '' && mb_strlen($rawText) < 3) {
+            app(InlineAnswer::class)->send($inlineQuery->id, [], cacheTime: 1);
+
+            return;
+        }
 
         $tiktokUrl = app(TiktokService::class)->resolveLink($inlineQuery->query);
         if ($tiktokUrl !== null) {
-            SpiritBox::answerInlineQuery(
+            app(InlineAnswer::class)->send(
                 inlineQueryId: $inlineQuery->id,
                 results: [app(TiktokInlineService::class)->result($tiktokUrl)],
                 cacheTime: 5,
@@ -62,8 +71,6 @@ class SearchTracksHandler
             return;
         }
 
-        $rawText = strtolower($inlineQuery->query);
-
         if (empty($rawText)) {
             $user = Auth::guard('telegram')->user();
 
@@ -75,7 +82,12 @@ class SearchTracksHandler
 
             self::answerInlineQuerySoundcloud($tracksByUser->all());
         } else {
-            $tracksFromSearch = $telegramService->smartSoundcloudSearch($rawText, (int) $inlineQuery->offset, self::LIMIT);
+            try {
+                $tracksFromSearch = $telegramService->smartSoundcloudSearch($rawText, (int) $inlineQuery->offset, self::LIMIT);
+            } catch (ProcessTimedOutException|BadFormatsException $e) {
+                Log::notice('Inline search unavailable', ['reason' => class_basename($e)]);
+                $tracksFromSearch = [];
+            }
 
             self::answerInlineQuerySoundcloud($tracksFromSearch);
         }
@@ -110,7 +122,7 @@ class SearchTracksHandler
     public static function answerInlineQuerySoundcloud(array|SoundcloudTrack|SoundcloudTrackInfoData $trackInfo): bool|FailResult
     {
         if ($trackInfo instanceof SoundcloudTrack || $trackInfo instanceof SoundcloudTrackInfoData) {
-            return SpiritBox::answerInlineQuery(
+            return app(InlineAnswer::class)->send(
                 inlineQueryId: Extrasense::update()->inlineQuery->id,
                 results: [
                     self::resolveInlineQueryResultSoundcloud($trackInfo),
@@ -122,14 +134,14 @@ class SearchTracksHandler
         } else {
             $trackInfoCollection = $trackInfo;
 
-            return SpiritBox::answerInlineQuery(
+            return app(InlineAnswer::class)->send(
                 inlineQueryId: Extrasense::update()->inlineQuery->id,
                 results: [
                     ...array_map(fn (SoundcloudTrack|SoundcloudTrackInfoData $trackInfo) => self::resolveInlineQueryResultSoundcloud($trackInfo), $trackInfoCollection),
                 ],
                 cacheTime: 5,
                 isPersonal: true,
-                nextOffset: (string) ((int) Extrasense::update()->inlineQuery->offset + self::LIMIT),
+                nextOffset: count($trackInfoCollection) >= self::LIMIT ? (string) ((int) Extrasense::update()->inlineQuery->offset + self::LIMIT) : '',
                 button: new InlineQueryResultsButton('@'.Extrasense::profile()->username, startParameter: 'add'),
             );
         }
@@ -144,7 +156,7 @@ class SearchTracksHandler
                 caption: '@'.Extrasense::profile()->username,
                 replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $trackInfo->page_url,
-                    'cover_url' => $trackInfo->thumbnails()->latest()->first()->url,
+                    'cover_url' => $trackInfo->thumbnails->last()?->url ?? $trackInfo->page_url,
                 ])->build(),
             );
         } else {
@@ -179,7 +191,7 @@ class SearchTracksHandler
 
     public static function answerInlineQueryYoutube(YoutubeVideo $youtubeVideo): bool|FailResult
     {
-        return SpiritBox::answerInlineQuery(
+        return app(InlineAnswer::class)->send(
             inlineQueryId: Extrasense::update()->inlineQuery->id,
             results: [
                 ...$youtubeVideo->formats->map(fn (YoutubeVideoFormat $format) => self::resolveInlineQueryResultYoutube($format)),

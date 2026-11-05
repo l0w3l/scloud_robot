@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Build PHP runtime
         run: docker build -t scdl-ci docker/php
+      - name: Validate PHP-FPM pools
+        run: docker run --rm --user 0 --entrypoint php-fpm scdl-ci -t
       - name: Install dependencies and test
         run: |
           cp .env.example .env
