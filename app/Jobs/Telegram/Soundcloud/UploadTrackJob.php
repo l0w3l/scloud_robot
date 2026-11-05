@@ -3,6 +3,7 @@
 namespace App\Jobs\Telegram\Soundcloud;
 
 use App\Data\YtDlp\EventData;
+use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudTrack;
 use App\Services\Redis\RedisServiceInterface;
@@ -42,6 +43,10 @@ class UploadTrackJob implements ShouldQueue
 
             try {
                 $metadata = $telegramService->collectSoundcloudMetadata($this->trackUrl);
+            } catch (ProtectedMediaException) {
+                SpiritBox::editMessageText(text: __('telegram.soundcloud.protected'), chatId: $message->chat->id, messageId: $message->messageId);
+
+                return;
             } catch (TooLargeFileForDownloadException) {
                 SpiritBox::deleteMessage($message->chat->id, $message->messageId);
                 SpiritBox::replyMessage(__('telegram.soundcloud.handlers.link.error_large'));
@@ -55,35 +60,39 @@ class UploadTrackJob implements ShouldQueue
                 return;
             }
 
-            DB::transaction(function () use ($metadata, $telegramService, $message): void {
-                SpiritBox::editMessageText(__('telegram.soundcloud.handlers.link.download'), chatId: $message->chat->id, messageId: $message->messageId);
+            try {
+                DB::transaction(function () use ($metadata, $telegramService, $message): void {
+                    SpiritBox::editMessageText(__('telegram.soundcloud.handlers.link.download'), chatId: $message->chat->id, messageId: $message->messageId);
 
-                $downloadThrottle = app()->make(RedisServiceInterface::class)->simpleThrottle('download_progress_'.$this->trackUrl, 2);
+                    $downloadThrottle = app()->make(RedisServiceInterface::class)->simpleThrottle('download_progress_'.$this->trackUrl, 2);
 
-                $telegramService->downloadSoundcloudTrack($this->trackUrl, $metadata, function (EventData $eventData) use ($downloadThrottle, $message) {
-                    if ($eventData->type === 'download_progress') {
-                        $downloadThrottle(fn () => SpiritBox::editMessageText(
-                            messageId: $message->messageId,
-                            chatId: $message->chat->id,
-                            text: __('telegram.soundcloud.handlers.link.download').$eventData->meta['percent_str'],
-                        ));
-                    } elseif ($eventData->service === 'ExtractAudio') {
-                        $downloadThrottle(fn () => SpiritBox::editMessageText(
-                            messageId: $message->messageId,
-                            chatId: $message->chat->id,
-                            text: __('telegram.soundcloud.handlers.link.extract'),
-                        ));
-                    } elseif ($eventData->service === 'Metadata') {
-                        $downloadThrottle(fn () => SpiritBox::editMessageText(
-                            messageId: $message->messageId,
-                            chatId: $message->chat->id,
-                            text: __('telegram.soundcloud.handlers.link.thumnail'),
-                        ));
-                    }
-                })->send();
+                    $telegramService->downloadSoundcloudTrack($this->trackUrl, $metadata, function (EventData $eventData) use ($downloadThrottle, $message) {
+                        if ($eventData->type === 'download_progress') {
+                            $downloadThrottle(fn () => SpiritBox::editMessageText(
+                                messageId: $message->messageId,
+                                chatId: $message->chat->id,
+                                text: __('telegram.soundcloud.handlers.link.download').$eventData->meta['percent_str'],
+                            ));
+                        } elseif ($eventData->service === 'ExtractAudio') {
+                            $downloadThrottle(fn () => SpiritBox::editMessageText(
+                                messageId: $message->messageId,
+                                chatId: $message->chat->id,
+                                text: __('telegram.soundcloud.handlers.link.extract'),
+                            ));
+                        } elseif ($eventData->service === 'Metadata') {
+                            $downloadThrottle(fn () => SpiritBox::editMessageText(
+                                messageId: $message->messageId,
+                                chatId: $message->chat->id,
+                                text: __('telegram.soundcloud.handlers.link.thumnail'),
+                            ));
+                        }
+                    })->send();
 
-                SpiritBox::deleteMessage(chatId: $message->chat->id, messageId: $message->messageId);
-            });
+                    SpiritBox::deleteMessage(chatId: $message->chat->id, messageId: $message->messageId);
+                });
+            } catch (ProtectedMediaException) {
+                SpiritBox::editMessageText(text: __('telegram.soundcloud.protected'), chatId: $message->chat->id, messageId: $message->messageId);
+            }
         });
     }
 }

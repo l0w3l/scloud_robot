@@ -22,7 +22,7 @@ class StreamController extends Controller
                 // Resolve once across simultaneous HEAD/GET requests.
                 $streamUrl = Cache::lock('resolve:'.md5($url), 35)->block(25, fn () => $ytDlpServiceFactory->soundcloud()->streamUrl($url));
                 try {
-                    $file = $fFMpegService->getFragmentPath($url, $streamUrl, 10);
+                    $file = $fFMpegService->getFragmentPath($url, $streamUrl, 30);
                 } catch (\Throwable $e) {
                     Cache::forget($key); // A signed CDN URL may have expired.
                     throw $e;

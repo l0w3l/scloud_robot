@@ -29,7 +29,7 @@ class UploadTiktokJob implements ShouldQueue
             try {
                 File::ensureDirectoryExists($directory);
                 $path = $service->download($this->url, $directory);
-                SpiritBox::sendVideo(video: InputFile::fromLocalFile($path), supportsStreaming: true);
+                SpiritBox::sendVideo(video: new InputFile($path), supportsStreaming: true);
             } catch (\Throwable $e) {
                 report($e);
                 SpiritBox::replyMessage(text: __('telegram.tiktok.error'));

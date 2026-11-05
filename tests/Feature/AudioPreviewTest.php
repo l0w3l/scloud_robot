@@ -68,3 +68,21 @@ it('allows webhook requests with the configured secret', function () {
     $response = (new VerifyTelegramWebhook)->handle($request, fn () => response('accepted'));
     expect($response->getContent())->toBe('accepted');
 });
+
+it('generates a thirty second preview by default', function () {
+    $url = 'https://soundcloud.com/test/thirty-'.uniqid();
+    $path = FFMpegService::fragmentPath($url);
+    Process::fake(function ($process) {
+        $command = $process->command;
+        expect($command[array_search('-t', $command, true) + 1])->toBe('30');
+        file_put_contents(end($command), 'complete MP3');
+
+        return Process::result();
+    });
+    try {
+        expect((new FFMpegService)->getFragmentPath($url, 'https://cdn.example.com/audio'))->toBe($path);
+        expect(file_get_contents($path))->toBe('complete MP3');
+    } finally {
+        File::delete($path);
+    }
+});

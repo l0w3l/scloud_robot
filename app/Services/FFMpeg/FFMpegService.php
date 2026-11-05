@@ -11,12 +11,12 @@ use Lowel\LaravelServiceMaker\Services\AbstractService;
 
 class FFMpegService extends AbstractService implements FFMpegServiceInterface
 {
-    public static function fragmentPath(string $url, int $duration = 10): string
+    public static function fragmentPath(string $url, int $duration = 30): string
     {
         return storage_path('app/tmp/'.md5($url.$duration).'.mp3');
     }
 
-    public function getFragmentPath(string $originalTrackUrl, string $streamUrl, int $duration = 10): string
+    public function getFragmentPath(string $originalTrackUrl, string $streamUrl, int $duration = 30): string
     {
         $path = self::fragmentPath($originalTrackUrl, $duration);
         if (is_file($path) && filesize($path) > 0) {

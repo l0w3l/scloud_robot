@@ -65,14 +65,14 @@ class UploadVideoJob implements ShouldQueue
 
             if ($this->youtubeVideoFormat->resolution === 'audio only') {
                 $message = SpiritBox::sendAudio(
-                    audio: InputFile::fromLocalFile($this->youtubeVideoFormat->path()),
+                    audio: new InputFile($this->youtubeVideoFormat->path()),
                     caption: '@'.Extrasense::profile()->username,
                     duration: $this->youtubeVideoFormat->video->duration,
                     thumbnail: null,
                 );
             } else {
                 $message = SpiritBox::sendVideo(
-                    video: InputFile::fromLocalFile($this->youtubeVideoFormat->path()),
+                    video: new InputFile($this->youtubeVideoFormat->path()),
                     duration: $this->youtubeVideoFormat->video->duration,
                     width: $this->youtubeVideoFormat->width,
                     height: $this->youtubeVideoFormat->height,

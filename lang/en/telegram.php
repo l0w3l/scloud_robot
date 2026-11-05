@@ -25,6 +25,7 @@ Enjoy the music! 🎧
 EOT
     ],
     'soundcloud' => [
+        'protected' => 'This track is DRM protected and cannot be downloaded by the bot. Please choose another track.',
         'handlers' => [
             'link' => [
                 'error_large' => 'File too heavy and cannot be downloaded',

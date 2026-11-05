@@ -151,7 +151,7 @@ class SoundcloudTrack extends Model
         $cover = $metadata->thumbnails->toCollection()->last();
 
         $message = SpiritBox::sendAudio(
-            InputFile::fromLocalFile($filePath),
+            new InputFile($filePath),
             config('services.telegram.storage_chat_id'),
             thumbnail: null,
             caption: '@'.Extrasense::profile()->username,

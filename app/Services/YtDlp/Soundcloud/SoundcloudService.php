@@ -6,6 +6,7 @@ namespace App\Services\YtDlp\Soundcloud;
 
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
+use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Services\YtDlp\Utils\Feeder;
 use App\Services\YtDlp\Utils\OutputParser;
 use App\Services\YtDlp\YtDlpBinary;
@@ -29,6 +30,9 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $processResult = Process::timeout(120)->run([YtDlpBinary::path(), '--no-playlist', '-J', '--', $url]);
 
         if ($processResult->failed()) {
+            if (str_contains(strtolower($processResult->errorOutput()), 'drm protected')) {
+                throw new ProtectedMediaException($processResult->errorOutput());
+            }
             throw new BadFormatsException($processResult->errorOutput());
         }
 
@@ -76,6 +80,9 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
                 }
             });
 
+        if ($result->failed() && str_contains(strtolower($result->errorOutput()), 'drm protected')) {
+            throw new ProtectedMediaException($result->errorOutput());
+        }
         $result->throw();
 
         if ($outputPath === null) {
@@ -103,6 +110,9 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $processResult = Process::timeout(120)->run($cmd);
 
         if ($processResult->failed()) {
+            if (str_contains(strtolower($processResult->errorOutput()), 'drm protected')) {
+                throw new ProtectedMediaException($processResult->errorOutput());
+            }
             throw new BadFormatsException($processResult->errorOutput());
         }
 

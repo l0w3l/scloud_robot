@@ -3,9 +3,11 @@
 namespace App\Jobs\Telegram\Soundcloud;
 
 use App\Data\YtDlp\EventData;
+use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudTrack;
 use App\Services\Redis\RedisServiceInterface;
+use App\Services\Telegram\InlineDownloadStatus;
 use App\Services\Telegram\TelegramServiceInterface;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -41,17 +43,25 @@ class UploadTrackAsInlineJob implements ShouldQueue
 
             $telegramService = app()->make(TelegramServiceInterface::class);
             $chosenResult = Extrasense::update()->chosenInlineResult;
+            if ($chosenResult?->inlineMessageId === null) {
+                return;
+            }
+            $status = app(InlineDownloadStatus::class);
 
             try {
-                SpiritBox::editMessageCaption(
+                $status->update(
                     inlineMessageId: $chosenResult->inlineMessageId,
-                    caption: __('telegram.soundcloud.inline.chosen.metadata'),
+                    text: __('telegram.soundcloud.inline.chosen.metadata'),
                 );
                 $metadata = $telegramService->collectSoundcloudMetadata($this->trackUrl);
+            } catch (ProtectedMediaException) {
+                $status->update($chosenResult->inlineMessageId, __('telegram.soundcloud.protected'));
+
+                return;
             } catch (TooLargeFileForDownloadException) {
-                SpiritBox::editMessageCaption(
+                $status->update(
                     inlineMessageId: $chosenResult->inlineMessageId,
-                    caption: __('telegram.soundcloud.inline.chosen.error'),
+                    text: __('telegram.soundcloud.inline.chosen.error'),
                     replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => $this->trackUrl,
                         'cover_url' => $this->trackUrl,
@@ -74,41 +84,45 @@ class UploadTrackAsInlineJob implements ShouldQueue
                 return;
             }
 
-            DB::transaction(function () use ($metadata, $telegramService, $chosenResult): void {
-                SpiritBox::editMessageCaption(
-                    inlineMessageId: $chosenResult->inlineMessageId,
-                    caption: __('telegram.soundcloud.inline.chosen.download'),
-                );
+            try {
+                DB::transaction(function () use ($metadata, $telegramService, $chosenResult, $status): void {
+                    $status->update(
+                        inlineMessageId: $chosenResult->inlineMessageId,
+                        text: __('telegram.soundcloud.inline.chosen.download'),
+                    );
 
-                $downloadThrottle = app()->make(RedisServiceInterface::class)->simpleThrottle('download_progress_'.$this->trackUrl, 2);
-                $track = $telegramService->downloadSoundcloudTrack($this->trackUrl, $metadata, function (EventData $eventData) use ($chosenResult, $downloadThrottle) {
-                    if ($eventData->type === 'download_progress') {
-                        $downloadThrottle(fn () => SpiritBox::editMessageCaption(
-                            inlineMessageId: $chosenResult->inlineMessageId,
-                            caption: __('telegram.soundcloud.inline.chosen.download').$eventData->meta['percent_str'],
-                        ));
-                    } elseif ($eventData->service === 'ExtractAudio') {
-                        $downloadThrottle(fn () => SpiritBox::editMessageCaption(
-                            inlineMessageId: $chosenResult->inlineMessageId,
-                            caption: __('telegram.soundcloud.inline.chosen.extract'),
-                        ));
-                    } elseif ($eventData->service === 'Metadata') {
-                        $downloadThrottle(fn () => SpiritBox::editMessageCaption(
-                            inlineMessageId: $chosenResult->inlineMessageId,
-                            caption: __('telegram.soundcloud.inline.chosen.thumnail'),
-                        ));
-                    }
+                    $downloadThrottle = app()->make(RedisServiceInterface::class)->simpleThrottle('download_progress_'.$this->trackUrl, 2);
+                    $track = $telegramService->downloadSoundcloudTrack($this->trackUrl, $metadata, function (EventData $eventData) use ($chosenResult, $downloadThrottle, $status) {
+                        if ($eventData->type === 'download_progress') {
+                            $downloadThrottle(fn () => $status->update(
+                                inlineMessageId: $chosenResult->inlineMessageId,
+                                text: __('telegram.soundcloud.inline.chosen.download').$eventData->meta['percent_str'],
+                            ));
+                        } elseif ($eventData->service === 'ExtractAudio') {
+                            $downloadThrottle(fn () => $status->update(
+                                inlineMessageId: $chosenResult->inlineMessageId,
+                                text: __('telegram.soundcloud.inline.chosen.extract'),
+                            ));
+                        } elseif ($eventData->service === 'Metadata') {
+                            $downloadThrottle(fn () => $status->update(
+                                inlineMessageId: $chosenResult->inlineMessageId,
+                                text: __('telegram.soundcloud.inline.chosen.thumnail'),
+                            ));
+                        }
+                    });
+
+                    SpiritBox::editMessageMedia(
+                        inlineMessageId: $chosenResult->inlineMessageId,
+                        media: new InputMediaAudio($track->file_id),
+                        replyMarkup: (new TrackInlineKeyboardFactory)->make([
+                            'song_url' => $this->trackUrl,
+                            'cover_url' => $metadata->thumbnails->toCollection()->last()->url,
+                        ])->build(),
+                    );
                 });
-
-                SpiritBox::editMessageMedia(
-                    inlineMessageId: $chosenResult->inlineMessageId,
-                    media: new InputMediaAudio($track->file_id),
-                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
-                        'song_url' => $this->trackUrl,
-                        'cover_url' => $metadata->thumbnails->toCollection()->last()->url,
-                    ])->build(),
-                );
-            });
+            } catch (ProtectedMediaException) {
+                $status->update($chosenResult->inlineMessageId, __('telegram.soundcloud.protected'));
+            }
         });
     }
 }

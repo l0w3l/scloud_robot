@@ -136,10 +136,10 @@ class SearchTracksHandler
         } else {
             return new InlineQueryResultAudio(
                 id: 'soundcloud_search_tracks_'.$trackInfo->soundcloud_id,
-                audioUrl: route('soundcloud.stream', ['hash' => base64_encode($trackInfo->webpage_url)]).'.mp3',
+                audioUrl: route('soundcloud.stream', ['hash' => base64_encode($trackInfo->webpage_url)]).'.mp3?v=30',
                 title: $trackInfo->track,
                 performer: $trackInfo->uploader,
-                audioDuration: 10,
+                audioDuration: 30,
                 replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $trackInfo->webpage_url,
                     'cover_url' => $trackInfo->thumbnails->toCollection()->last()->url,
