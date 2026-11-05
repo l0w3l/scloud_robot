@@ -11,6 +11,9 @@ flock -n 9 || { echo 'Another deployment is running'; exit 1; }
 [[ -f .env && -f docker/.env ]]
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo 'Tracked files have local modifications'; exit 1; }
 compose=(docker compose --env-file docker/.env -f docker/compose.yaml)
+if [[ -f docker/compose.server.yaml ]]; then
+    compose+=(-f docker/compose.server.yaml)
+fi
 git fetch --no-tags origin main
 git cat-file -e "${revision}^{commit}"
 git merge-base --is-ancestor "$revision" origin/main

@@ -125,3 +125,28 @@ Nginx отправляет preview-запросы на новый FPM-порт 9
 может потерять его очереди. Сначала остановить приём updates и дождаться пустой
 очереди либо сохранить/перенести Redis dump. Уже существующий volume после перехода
 не удалять через `docker compose down -v`.
+
+## Сборка зависает на DNS Debian внутри Docker
+
+Если хост разрешает `deb.debian.org`, а контейнер пишет `Temporary failure resolving`,
+проверить DNS, полученный от VPN/NetBird. Пример диагностики без изменения daemon:
+
+```bash
+docker run --rm nginx:alpine cat /etc/resolv.conf
+docker run --rm --dns 1.1.1.1 --dns 8.8.8.8 nginx:alpine nslookup deb.debian.org
+```
+
+Для Linux-сервера с работающим DNS хоста, но недоступным VPN DNS из bridge:
+
+```bash
+cp docker/compose.server.example.yaml docker/compose.server.yaml
+```
+
+Локальный override включает `build.network: host` для PHP-сборок и публичные DNS
+для PHP-контейнеров. Он автоматически загружается `docker/dc` и `scripts/deploy.sh`,
+игнорируется Git и сохраняется при обновлениях. Это настройка конкретного сервера;
+применять её после диагностики, не требуется менять глобальный Docker daemon.
+При обычных ручных командах docker compose добавить `-f docker/compose.server.yaml`.
+После этого повторить build; уже собранные слои не удалять и `--no-cache` не добавлять.
+APT настроен завершаться ошибкой при сбое обновления индексов, с ограниченными
+повторами, вместо последующих вводящих в заблуждение `Unable to locate package`.

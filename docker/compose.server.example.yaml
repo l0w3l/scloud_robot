@@ -1,0 +1,16 @@
+# Optional Linux-server workaround for a host VPN DNS unavailable from Docker bridges.
+# Copy to compose.server.yaml after verifying the DNS/network failure.
+# ./dc and scripts/deploy.sh load that ignored override automatically.
+x-server-php: &server-php
+  build:
+    network: host
+  dns:
+    - 1.1.1.1
+    - 8.8.8.8
+
+services:
+  fpm: *server-php
+  setup: *server-php
+  scheduler: *server-php
+  queue: *server-php
+  downloads: *server-php

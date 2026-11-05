@@ -8,7 +8,9 @@ ARG HOST_UID=1000
 ARG HOST_GID=1000
 
 # 1. Install system dependencies
-RUN apt-get update && apt-get install -y \
+RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=1 \
+        -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update \
+    && apt-get install -y --no-install-recommends \
     pigz \
     libbz2-dev \
     zlib1g-dev \
