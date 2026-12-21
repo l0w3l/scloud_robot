@@ -5,6 +5,9 @@ x-ytdlp-volume-rw: &ytdlp-volume-rw "${STORAGE_YTDLP:-./ytdlp}:/var/lib/ytdlp:rw
 services:
   nginx:
     build: ./nginx
+    depends_on:
+      fpm:
+        condition: service_started
     ports:
       - "${NGINX_HTTP:-80}:80"
     networks:
@@ -21,6 +24,11 @@ services:
   fpm:
     build:
       context: ./php
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     user: "${HOST_UID}:${HOST_GID}"
     environment:
       FPM_WEB_WORKERS: "${FPM_WEB_WORKERS:-12}"
@@ -40,6 +48,12 @@ services:
       POSTGRES_USER: "${POSTGRES_USER}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
       POSTGRES_DB: "${POSTGRES_DB}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
     networks:
       - backend
     volumes:
@@ -48,6 +62,11 @@ services:
   setup:
     build:
       context: ./php
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     user: "${HOST_UID}:${HOST_GID}"
     networks:
       - backend
@@ -65,6 +84,11 @@ services:
   scheduler:
     build:
       context: ./php
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     user: "${HOST_UID}:${HOST_GID}"
     stop_grace_period: 180s
     environment:
@@ -86,6 +110,11 @@ services:
   queue:
     build:
       context: ./php
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     user: "${HOST_UID}:${HOST_GID}"
     stop_grace_period: 1020s
     logging:
@@ -105,6 +134,11 @@ services:
   downloads:
     build:
       context: ./php
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     user: "${HOST_UID}:${HOST_GID}"
     stop_grace_period: 1020s
     logging:
@@ -137,6 +171,12 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 3s
     volumes:
       - redis-data:/data
     networks:

@@ -81,7 +81,7 @@ reverse proxy, который направляет запросы на порт 
    docker compose --env-file docker/.env -f docker/compose.yaml up -d fpm nginx queue downloads scheduler ytdlp-pot
    ```
 
-   Перед setup дождаться готовности PostgreSQL (`docker compose ... logs postgres`).
+   Compose содержит healthcheck для PostgreSQL и Redis, поэтому `fpm`, `queue`, `downloads`, `scheduler` и `setup` ждут готовности зависимостей (ошибки `getaddrinfo for redis failed` при старте больше не появляются). Перед setup при необходимости дождаться готовности PostgreSQL (`docker compose ... logs postgres`).
    Setup устанавливает зависимости, собирает assets, выполняет миграции и кэширование,
    а также пытается автоматически установить свежий yt-dlp (ошибка сети не блокирует
    запуск — останется предыдущий/системный бинарник). Файлы storage и
