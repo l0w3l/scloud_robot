@@ -9,7 +9,7 @@
 | Сервис / место | Назначение | Особенности |
 | --- | --- | --- |
 | `SoundcloudService` | метаданные, поиск, скачивание MP3, preview URL | inline-поиск ограничен 4 с, `--flat-playlist`, общий кэш |
-| `YoutubeService` | метаданные и видео YouTube/Shorts | `filesize`/`filesize_approx`, форматы до 50 МБ |
+| `YoutubeService` | метаданные и видео YouTube/Shorts | `filesize`/`filesize_approx`, форматы до 50 МБ, приоритет оригинальной аудиодорожки (`language_preference`/`format_note`), выбор языка в чате |
 | `YoutubeMusicService` | аудиодорожка YouTube → MP3 | `-x --audio-format mp3 --audio-quality 0 --add-metadata` |
 | `TiktokService` | видео TikTok | `--remux-video mp4`, проверка размера после загрузки |
 | `GenericMediaService` | все остальные экстракторы yt-dlp | `-J --no-playlist`, кнопки форматов, audio/video/image, inline |

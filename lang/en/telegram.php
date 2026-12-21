@@ -63,6 +63,11 @@ EOT
         ],
     ],
     'youtube' => [
+        'audio' => [
+            'choose' => 'Choose language',
+            'original' => 'original',
+            'only' => 'Audio',
+        ],
         'handlers' => [
             'link' => [
                 'error' => 'Could not fetch YouTube data. Check the link or try again later.',

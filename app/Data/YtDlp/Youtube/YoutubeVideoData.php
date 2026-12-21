@@ -14,6 +14,7 @@ class YoutubeVideoData extends Data
         public ?string $fulltitle = null,
         public ?string $thumbnail = null,
         public ?int $duration = null,
+        public ?string $language = null,
         /** @var string[] */
         public array $categories = [],
         /** @var string[] */

@@ -244,19 +244,34 @@ class SearchTracksHandler
 
     public static function answerInlineQueryYoutube(YoutubeVideo $youtubeVideo): bool|FailResult
     {
+        $formats = $youtubeVideo->formats;
+        $multiAudio = $formats->pluck('audio_language')->filter()->unique()->count() > 1;
+        $results = $formats
+            ->map(fn (YoutubeVideoFormat $format) => self::resolveInlineQueryResultYoutube($format, $multiAudio))
+            ->take(50)
+            ->values()
+            ->all();
+
         return app(InlineAnswer::class)->send(
             inlineQueryId: Extrasense::update()->inlineQuery->id,
-            results: [
-                ...$youtubeVideo->formats->map(fn (YoutubeVideoFormat $format) => self::resolveInlineQueryResultYoutube($format)),
-            ],
+            results: $results,
             cacheTime: 5,
             isPersonal: true,
             button: new InlineQueryResultsButton('@'.Extrasense::profile()->username, startParameter: 'add'),
         );
     }
 
-    public static function resolveInlineQueryResultYoutube(YoutubeVideoFormat $videoFormat): InlineQueryResult
+    public static function resolveInlineQueryResultYoutube(YoutubeVideoFormat $videoFormat, bool $multiAudio = false): InlineQueryResult
     {
+        $resolution = (string) $videoFormat->resolution;
+        if ($resolution === 'audio only') {
+            $resolution = __('telegram.youtube.audio.only');
+        } else {
+            $resolution = explode('x', $resolution)[0].'p';
+        }
+        $audioSuffix = $multiAudio ? $videoFormat->audioDisplayLabel() : null;
+        $title = $resolution.($audioSuffix !== null ? ' · '.$audioSuffix : '');
+
         if ($videoFormat->file_id) {
             if ($videoFormat->resolution === 'audio only') {
                 return new InlineQueryResultCachedAudio(
@@ -272,7 +287,8 @@ class SearchTracksHandler
                 return new InlineQueryResultCachedVideo(
                     id: 'youtube_link_format_'.$videoFormat->id,
                     videoFileId: $videoFormat->file_id,
-                    title: $videoFormat->video->title,
+                    title: $videoFormat->video->title.($audioSuffix !== null ? ' · '.$audioSuffix : ''),
+                    description: $multiAudio ? $resolution : null,
                     caption: '@'.Extrasense::profile()->username,
                     replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => Extrasense::update()->inlineQuery->query,
@@ -281,14 +297,6 @@ class SearchTracksHandler
                 );
             }
         } else {
-            $resolution = $videoFormat->resolution;
-
-            if ($resolution !== 'audio only') {
-                $resolution = explode('x', $resolution)[0].'p';
-            }
-
-            $title = "{$resolution}";
-
             return new InlineQueryResultArticle(
                 id: 'youtube_link_format_'.$videoFormat->id,
                 title: $title,

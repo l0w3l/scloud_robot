@@ -19,6 +19,9 @@ use RuntimeException;
  * @property string|null $file_id
  * @property int|null $filesize
  * @property string|null $resolution
+ * @property string|null $audio_language
+ * @property string|null $audio_label
+ * @property bool $audio_is_original
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read YoutubeVideo $video
@@ -54,6 +57,16 @@ class YoutubeVideoFormat extends Model
         'width',
         'height',
         'resolution',
+        'audio_language',
+        'audio_label',
+        'audio_is_original',
+    ];
+
+    protected $casts = [
+        'filesize' => 'integer',
+        'width' => 'integer',
+        'height' => 'integer',
+        'audio_is_original' => 'boolean',
     ];
 
     /**
@@ -62,6 +75,20 @@ class YoutubeVideoFormat extends Model
     public function video(): BelongsTo
     {
         return $this->belongsTo(YoutubeVideo::class, 'youtube_video_id');
+    }
+
+    public function audioDisplayLabel(): ?string
+    {
+        if ($this->audio_language === null && $this->audio_label === null) {
+            return null;
+        }
+
+        $label = $this->audio_label ?: strtoupper((string) $this->audio_language);
+        if ($this->audio_is_original) {
+            $label .= ' · '.__('telegram.youtube.audio.original');
+        }
+
+        return $label !== '' ? $label : null;
     }
 
     public function send(): Message|FailResult

@@ -7,6 +7,7 @@ use App\Data\YtDlp\Youtube\YoutubeVideoData;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\DB;
  * @property string|null $fulltitle
  * @property string|null $thumbnail
  * @property int|null $duration
+ * @property int $metadata_version
  * @property array<array-key, mixed>|null $categories
  * @property array<array-key, mixed>|null $tags
  * @property Carbon|null $created_at
@@ -42,24 +44,30 @@ use Illuminate\Support\Facades\DB;
  */
 class YoutubeVideo extends Model
 {
+    public const METADATA_VERSION = 2;
+
     protected $fillable = [
         'youtube_id',
         'title',
         'fulltitle',
         'thumbnail',
         'duration',
+        'metadata_version',
         'categories',
         'tags',
     ];
 
     protected $casts = [
+        'metadata_version' => 'integer',
         'categories' => 'array',
         'tags' => 'array',
     ];
 
     public function formats(): HasMany
     {
-        return $this->hasMany(YoutubeVideoFormat::class)->orderBy('id');
+        return $this->hasMany(YoutubeVideoFormat::class)
+            ->orderByDesc('audio_is_original')
+            ->orderBy('id');
     }
 
     public static function createFor(YoutubeVideoData $youtubeVideoData): self
@@ -70,20 +78,89 @@ class YoutubeVideo extends Model
                     && ! ($thumbnail->width > 320 || $thumbnail->width === null || $thumbnail->height > 320 || $thumbnail->height === null)
             )->last();
 
-            $youtubeVideo = self::firstOrCreate(
-                ['youtube_id' => $youtubeVideoData->youtube_id],
-                [
-                    ...$youtubeVideoData->toArray(),
-                    'thumbnail' => $thumbnail->url ?? ($youtubeVideoData->thumbnail ?: null),
-                ]
-            );
+            $payload = [
+                'title' => $youtubeVideoData->title,
+                'fulltitle' => $youtubeVideoData->fulltitle,
+                'thumbnail' => $thumbnail->url ?? ($youtubeVideoData->thumbnail ?: null),
+                'duration' => $youtubeVideoData->duration,
+                'categories' => $youtubeVideoData->categories,
+                'tags' => $youtubeVideoData->tags,
+            ];
 
-            if ($youtubeVideo->wasRecentlyCreated) {
-                $youtubeVideo->formats()->createMany($youtubeVideoData->toArray()['formats']);
+            $youtubeVideo = self::where('youtube_id', $youtubeVideoData->youtube_id)->first();
+
+            if ($youtubeVideo === null) {
+                $youtubeVideo = self::create([
+                    'youtube_id' => $youtubeVideoData->youtube_id,
+                    ...$payload,
+                    'metadata_version' => self::METADATA_VERSION,
+                ]);
+                $youtubeVideo->formats()->createMany(self::formatPayloads($youtubeVideoData));
+
+                return $youtubeVideo;
+            }
+
+            if ($youtubeVideo->metadata_version < self::METADATA_VERSION) {
+                $youtubeVideo->update([
+                    ...$payload,
+                    'metadata_version' => self::METADATA_VERSION,
+                ]);
+                self::syncFormats($youtubeVideo, $youtubeVideoData);
             }
 
             return $youtubeVideo;
         });
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private static function formatPayloads(YoutubeVideoData $youtubeVideoData): array
+    {
+        $allowed = [
+            'format_id',
+            'filesize',
+            'width',
+            'height',
+            'resolution',
+            'audio_language',
+            'audio_label',
+            'audio_is_original',
+        ];
+
+        return array_map(
+            fn (array $format): array => Arr::only($format, $allowed),
+            $youtubeVideoData->toArray()['formats'],
+        );
+    }
+
+    private static function syncFormats(self $youtubeVideo, YoutubeVideoData $youtubeVideoData): void
+    {
+        $existing = YoutubeVideoFormat::where('youtube_video_id', $youtubeVideo->id)
+            ->get()
+            ->keyBy('format_id');
+        $payloads = self::formatPayloads($youtubeVideoData);
+        $keep = [];
+
+        foreach ($payloads as $payload) {
+            $formatId = (string) $payload['format_id'];
+            $keep[] = $formatId;
+
+            /** @var YoutubeVideoFormat|null $current */
+            $current = $existing->get($formatId);
+            if ($current !== null) {
+                $current->update($payload);
+            } else {
+                YoutubeVideoFormat::create([
+                    'youtube_video_id' => $youtubeVideo->id,
+                    ...$payload,
+                ]);
+            }
+        }
+
+        YoutubeVideoFormat::where('youtube_video_id', $youtubeVideo->id)
+            ->whereNotIn('format_id', $keep)
+            ->delete();
     }
 
     public function url(): string
