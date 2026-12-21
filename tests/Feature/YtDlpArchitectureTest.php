@@ -191,6 +191,8 @@ it('uses youtube filesize_approx and tolerates missing optional fields', functio
 });
 
 it('tolerates flat SoundCloud search entries with missing fields', function () {
+    config(['services.soundcloud.client_id' => str_repeat('a', 32)]);
+    Http::fake(['*' => Http::response('unavailable', 503)]);
     Process::fake(['*' => Process::result(output: json_encode(['entries' => [[
         'id' => 12345,
         'title' => 'Flat Track',
@@ -200,6 +202,13 @@ it('tolerates flat SoundCloud search entries with missing fields', function () {
     expect($tracks)->toHaveCount(1)
         ->and($tracks[0]->soundcloud_id)->toBe(12345)
         ->and($tracks[0]->title)->toBe('Flat Track');
+});
+
+it('uses readable YouTube error messages', function () {
+    app()->setLocale('ru');
+    expect(__('telegram.youtube.handlers.link.error'))->toContain('YouTube')
+        ->and(__('telegram.youtube.handlers.link.unavailable'))->toContain('недоступно');
+    app()->setLocale('en');
 });
 
 it('keeps stdout and stderr progress buffers separate', function () {

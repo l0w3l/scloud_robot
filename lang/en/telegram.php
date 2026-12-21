@@ -65,7 +65,9 @@ EOT
     'youtube' => [
         'handlers' => [
             'link' => [
-                'error' => 'Unexpected error occurred :( dev was notifed about problem',
+                'error' => 'Could not fetch YouTube data. Check the link or try again later.',
+                'unavailable' => 'The YouTube video is unavailable: deleted, private or region-restricted.',
+                'restricted' => 'YouTube requires sign-in or bot verification. Try another video or configure cookies/PO tokens.',
                 'error_large' => 'File too heavy and cannot be downloaded',
                 'metadata' => 'Initialize...',
                 'download' => 'Download...',

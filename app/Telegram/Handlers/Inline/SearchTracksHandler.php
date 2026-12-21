@@ -39,7 +39,7 @@ class SearchTracksHandler
     public function __invoke(TelegramServiceInterface $telegramService): void
     {
         $inlineQuery = Extrasense::update()->inlineQuery;
-        $rawText = mb_strtolower(trim($inlineQuery->query));
+        $rawText = trim(preg_replace('/\s+/u', ' ', mb_strtolower($inlineQuery->query)) ?? '');
         if ($rawText !== '' && mb_strlen($rawText) < 3) {
             app(InlineAnswer::class)->send($inlineQuery->id, [], cacheTime: 1);
 

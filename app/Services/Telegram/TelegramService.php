@@ -192,7 +192,7 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
     public function smartSoundcloudSearch(string $rawText, int $offset, int $limit): array
     {
         /** @var SoundcloudTrackInfoData[] */
-        $tracksFromSearch = Cache::remember('scsearch:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 60, fn () => $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit));
+        $tracksFromSearch = Cache::remember('scsearch:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 300, fn () => $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit));
 
         if ($tracksFromSearch === []) {
             return [];

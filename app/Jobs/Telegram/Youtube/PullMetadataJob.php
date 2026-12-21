@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Telegram\Youtube;
 
+use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\YoutubeVideo;
 use App\Services\Telegram\TelegramServiceInterface;
@@ -9,6 +10,7 @@ use App\Telegram\Keyboards\Inline\Youtube\ChoseFormat\ChoseFormatInlineKeyboardF
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
 use Phptg\BotApi\FailResult;
@@ -56,6 +58,30 @@ class PullMetadataJob implements ShouldQueue
                     messageId: $message->messageId,
                     chatId: $message->chat->id,
                     text: __('telegram.youtube.handlers.link.error_large'),
+                );
+            } catch (BadFormatsException $e) {
+                $error = strtolower($e->getMessage());
+                $text = __('telegram.youtube.handlers.link.error');
+                if (str_contains($error, 'this video is unavailable')
+                    || str_contains($error, 'video is unavailable')
+                    || str_contains($error, 'private video')
+                    || str_contains($error, 'has been removed')
+                    || str_contains($error, 'not available')) {
+                    $text = __('telegram.youtube.handlers.link.unavailable');
+                    Log::notice('YouTube video unavailable', ['url' => $this->videoUrl, 'error' => $e->getMessage()]);
+                } elseif (str_contains($error, 'sign in')
+                    || str_contains($error, 'not a bot')
+                    || str_contains($error, 'confirm you')
+                    || str_contains($error, 'login required')) {
+                    $text = __('telegram.youtube.handlers.link.restricted');
+                    Log::warning('YouTube requires authentication', ['url' => $this->videoUrl, 'error' => $e->getMessage()]);
+                } else {
+                    report($e);
+                }
+                SpiritBox::editMessageText(
+                    messageId: $message->messageId,
+                    chatId: $message->chat->id,
+                    text: $text,
                 );
             } catch (\Throwable $e) {
                 report($e);

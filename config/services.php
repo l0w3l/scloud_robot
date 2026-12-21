@@ -35,6 +35,11 @@ return [
         ],
     ],
 
+    'soundcloud' => [
+        'client_id' => env('SOUNDCLOUD_CLIENT_ID'),
+        'base_url' => env('SOUNDCLOUD_API_BASE_URL', 'https://api-v2.soundcloud.com'),
+    ],
+
     'telegram' => [
         'storage_chat_id' => env('TELEPATH_STORAGE_CHAT_ID'),
         'request_timeout' => (int) env('TELEGRAM_REQUEST_TIMEOUT', 30),

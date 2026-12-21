@@ -49,14 +49,34 @@ it('answers short Cyrillic queries immediately without source work or queue jobs
     Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerInlineQuery') && $request['results'] === []);
 });
 
-it('bounds a live search process to four seconds and sends its answer synchronously', function () {
+it('answers a live SoundCloud API search synchronously without spawning yt-dlp', function () {
     Bus::fake();
-    Http::fake(['*' => Http::response(['ok' => true, 'result' => true])]);
+    config(['services.soundcloud.client_id' => str_repeat('a', 32)]);
+    Http::fake([
+        'api-v2.soundcloud.com/search/tracks*' => Http::response(['collection' => []]),
+        '*' => Http::response(['ok' => true, 'result' => true]),
+    ]);
+    Process::fake();
+    $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'test-secret')
+        ->postJson('/api/webhook', json_decode(responsiveInlineUpdate()->getRaw(), true))->assertOk();
+    Process::assertNothingRan();
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerInlineQuery') && $request['results'] === []);
+    Bus::assertNothingDispatched();
+    expect(app(InlineRequestContext::class)->active())->toBeFalse();
+});
+
+it('bounds a fallback yt-dlp search process to four seconds and sends its answer synchronously', function () {
+    Bus::fake();
+    config(['services.soundcloud.client_id' => str_repeat('a', 32)]);
+    Http::fake([
+        'api-v2.soundcloud.com/search/tracks*' => Http::response('unavailable', 503),
+        '*' => Http::response(['ok' => true, 'result' => true]),
+    ]);
     Process::fake(['*' => Process::result(output: '{"entries":[]}')]);
     $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'test-secret')
         ->postJson('/api/webhook', json_decode(responsiveInlineUpdate()->getRaw(), true))->assertOk();
     Process::assertRan(fn ($process) => $process->timeout <= 4 && $process->timeout > 0);
-    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerInlineQuery'));
     Bus::assertNothingDispatched();
     expect(app(InlineRequestContext::class)->active())->toBeFalse();
 });
