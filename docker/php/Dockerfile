@@ -63,6 +63,8 @@ ENV FPM_WEB_WORKERS=12
 ENV PATH="/opt/venv/bin:$PATH"
 ENV DENO_DIR=/var/www/html/storage/app/yt-dlp-cache/deno
 ENV XDG_CACHE_HOME=/var/www/html/storage/app/yt-dlp-cache
+ENV COMPOSER_HOME=/tmp/composer
+ENV NPM_CONFIG_CACHE=/tmp/npm-cache
 
 # Install Composer
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer

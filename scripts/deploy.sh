@@ -9,6 +9,7 @@ cd "$project_dir"
 exec 9>.deploy.lock
 flock -n 9 || { echo 'Another deployment is running'; exit 1; }
 [[ -f .env && -f docker/.env ]]
+grep -q '^HOST_UID=' docker/.env && grep -q '^HOST_GID=' docker/.env || { echo 'Set HOST_UID and HOST_GID in docker/.env'; exit 1; }
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo 'Tracked files have local modifications'; exit 1; }
 compose=(docker compose --env-file docker/.env -f docker/compose.yaml)
 if [[ -f docker/compose.server.yaml ]]; then

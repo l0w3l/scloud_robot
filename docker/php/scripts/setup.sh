@@ -3,6 +3,9 @@ set -e
 
 export HOME=/var/www
 export NVM_DIR="$HOME/.nvm"
+export COMPOSER_HOME="${COMPOSER_HOME:-/tmp/composer}"
+export NPM_CONFIG_CACHE="${NPM_CONFIG_CACHE:-/tmp/npm-cache}"
+mkdir -p "$COMPOSER_HOME" "$NPM_CONFIG_CACHE"
 
 log() {
     echo "[$(date +'%Y-%m-%d %H:%M:%S')] $1"
