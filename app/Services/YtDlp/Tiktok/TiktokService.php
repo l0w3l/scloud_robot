@@ -3,8 +3,7 @@
 namespace App\Services\YtDlp\Tiktok;
 
 use App\Exceptions\TooLargeFileForDownloadException;
-use App\Services\YtDlp\YtDlpBinary;
-use Illuminate\Support\Facades\Process;
+use App\Services\YtDlp\YtDlpClient;
 
 class TiktokService
 {
@@ -22,12 +21,14 @@ class TiktokService
         if ($this->resolveLink($url) !== $url) {
             throw new \InvalidArgumentException('Invalid TikTok URL');
         }
-        Process::timeout(600)->run([
-            YtDlpBinary::path(), '--ignore-config', '--no-playlist',
+
+        app(YtDlpClient::class)->run([
+            '--no-playlist',
             '--max-filesize', (string) config('ytdlp.max_bytes'),
-            '-f', 'b[ext=mp4]/b', '--recode-video', 'mp4',
+            '-f', 'b[ext=mp4]/b', '--remux-video', 'mp4',
             '-o', $directory.'/video.%(ext)s', '--', $url,
-        ])->throw();
+        ], timeout: (int) config('ytdlp.download_timeout', 600))->throw();
+
         $path = $directory.'/video.mp4';
         if (! is_file($path)) {
             throw new \RuntimeException('TikTok video was not downloaded (possibly exceeds size limit).');

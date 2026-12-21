@@ -22,13 +22,16 @@ jobs:
       - name: Install dependencies and test
         run: |
           cp .env.example .env
-          docker run --rm -e COMPOSER_HOME=/tmp/composer -v "$PWD:/var/www/html" --user "$(id -u):$(id -g)" --entrypoint bash scdl-ci -c 'composer install --no-interaction --prefer-dist && php artisan key:generate && php artisan test'
+          docker run --rm -e COMPOSER_HOME=/tmp/composer -v "$PWD:/var/www/html" --user "$(id -u):$(id -g)" --entrypoint bash scdl-ci -c 'composer install --no-interaction --prefer-dist && php artisan key:generate && php artisan test && vendor/bin/pint --test && vendor/bin/phpstan analyse --memory-limit=1G'
       - name: Build frontend with locked dependencies
         run: docker run --rm -v "$PWD:/app" -w /app node:24-alpine sh -c 'npm ci --no-fund && npm run build'
       - name: Validate deploy files
         run: |
           bash -n scripts/deploy.sh
+          bash -n docker/dc
+          bash -n docker/php/scripts/*.sh
           docker compose --env-file docker/.env.example -f docker/compose.yaml config --quiet
+          docker compose --env-file docker/.env.example -f docker/compose.yaml -f docker/compose.server.example.yaml config --quiet
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: test

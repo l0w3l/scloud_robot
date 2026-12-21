@@ -14,3 +14,7 @@ services:
   scheduler: *server-php
   queue: *server-php
   downloads: *server-php
+  ytdlp-pot:
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8

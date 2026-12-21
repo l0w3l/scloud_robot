@@ -6,93 +6,134 @@ use App\Data\YtDlp\EventData;
 use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudTrack;
-use App\Services\Redis\RedisServiceInterface;
 use App\Services\Telegram\TelegramServiceInterface;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
+use Phptg\BotApi\FailResult;
 use Phptg\BotApi\Type\Update\Update;
 
 class UploadTrackJob implements ShouldQueue
 {
     use Queueable;
 
-    /**
-     * Create a new job instance.
-     */
+    public int $tries = 1;
+
+    public int $timeout = 900;
+
     public function __construct(
         public readonly Update $context,
         public readonly string $trackUrl
-    ) {
-        //
-    }
+    ) {}
 
-    /**
-     * Execute the job.
-     */
     public function handle(): void
     {
         Extrasense::imaginate($this->context, function () {
-            app()->setLocale(Auth::guard('telegram')->user()->language_code);
+            $this->applyUserLocale();
+            $lock = Cache::lock('soundcloud:'.sha1($this->trackUrl), 1050);
+            if (! $lock->get()) {
+                try {
+                    SpiritBox::replyMessage(__('telegram.common.busy'));
+                } catch (\Throwable) {
+                }
+
+                return;
+            }
 
             $telegramService = app()->make(TelegramServiceInterface::class);
-            $message = SpiritBox::replyMessage(__('telegram.soundcloud.handlers.link.metadata'));
+            $updateStatus = static function (string $text): void {};
 
             try {
-                $metadata = $telegramService->collectSoundcloudMetadata($this->trackUrl);
-            } catch (ProtectedMediaException) {
-                SpiritBox::editMessageText(text: __('telegram.soundcloud.protected'), chatId: $message->chat->id, messageId: $message->messageId);
+                $message = SpiritBox::replyMessage(__('telegram.soundcloud.handlers.link.metadata'));
+                if ($message instanceof FailResult) {
+                    return;
+                }
+                $chatId = $message->chat->id;
+                $messageId = $message->messageId;
+                $updateStatus = function (string $text) use ($chatId, $messageId): void {
+                    try {
+                        SpiritBox::editMessageText(text: $text, chatId: $chatId, messageId: $messageId);
+                    } catch (\Throwable $e) {
+                        Log::debug('SoundCloud status update failed', ['error' => $e->getMessage()]);
+                    }
+                };
 
-                return;
-            } catch (TooLargeFileForDownloadException) {
-                SpiritBox::deleteMessage($message->chat->id, $message->messageId);
-                SpiritBox::replyMessage(__('telegram.soundcloud.handlers.link.error_large'));
+                try {
+                    $metadata = $telegramService->collectSoundcloudMetadata($this->trackUrl);
+                } catch (ProtectedMediaException) {
+                    $updateStatus(__('telegram.soundcloud.protected'));
 
-                return;
-            }
+                    return;
+                } catch (TooLargeFileForDownloadException) {
+                    $updateStatus(__('telegram.soundcloud.handlers.link.error_large'));
 
-            if ($trackInfo = SoundcloudTrack::whereSoundcloudId($metadata->soundcloud_id)->first()) {
-                $trackInfo->send();
+                    return;
+                } catch (\Throwable $e) {
+                    report($e);
+                    $updateStatus(__('telegram.soundcloud.handlers.link.error_large'));
 
-                return;
-            }
+                    return;
+                }
 
-            try {
-                DB::transaction(function () use ($metadata, $telegramService, $message): void {
-                    SpiritBox::editMessageText(__('telegram.soundcloud.handlers.link.download'), chatId: $message->chat->id, messageId: $message->messageId);
-
-                    $downloadThrottle = app()->make(RedisServiceInterface::class)->simpleThrottle('download_progress_'.$this->trackUrl, 2);
-
-                    $telegramService->downloadSoundcloudTrack($this->trackUrl, $metadata, function (EventData $eventData) use ($downloadThrottle, $message) {
-                        if ($eventData->type === 'download_progress') {
-                            $downloadThrottle(fn () => SpiritBox::editMessageText(
-                                messageId: $message->messageId,
-                                chatId: $message->chat->id,
-                                text: __('telegram.soundcloud.handlers.link.download').$eventData->meta['percent_str'],
-                            ));
-                        } elseif ($eventData->service === 'ExtractAudio') {
-                            $downloadThrottle(fn () => SpiritBox::editMessageText(
-                                messageId: $message->messageId,
-                                chatId: $message->chat->id,
-                                text: __('telegram.soundcloud.handlers.link.extract'),
-                            ));
-                        } elseif ($eventData->service === 'Metadata') {
-                            $downloadThrottle(fn () => SpiritBox::editMessageText(
-                                messageId: $message->messageId,
-                                chatId: $message->chat->id,
-                                text: __('telegram.soundcloud.handlers.link.thumnail'),
-                            ));
+                if (($trackInfo = SoundcloudTrack::whereSoundcloudId($metadata->soundcloud_id)->first()) && $trackInfo->file_id !== null) {
+                    $sent = $trackInfo->send();
+                    if (! $sent instanceof FailResult) {
+                        try {
+                            SpiritBox::deleteMessage($chatId, $messageId);
+                        } catch (\Throwable) {
                         }
-                    })->send();
 
-                    SpiritBox::deleteMessage(chatId: $message->chat->id, messageId: $message->messageId);
+                        return;
+                    }
+                    $trackInfo->update(['file_id' => null]);
+                }
+
+                $updateStatus(__('telegram.soundcloud.handlers.link.download'));
+                $lastProgressAt = 0.0;
+                $track = $telegramService->downloadSoundcloudTrack($this->trackUrl, $metadata, function (EventData $event) use (&$lastProgressAt, $updateStatus): void {
+                    $now = microtime(true);
+                    if ($event->type === 'download_progress') {
+                        if ($now - $lastProgressAt < 2.0) {
+                            return;
+                        }
+                        $lastProgressAt = $now;
+                        $updateStatus(__('telegram.soundcloud.handlers.link.download').($event->meta['percent_str'] ?? ''));
+                    } elseif ($event->service === 'ExtractAudio') {
+                        $updateStatus(__('telegram.soundcloud.handlers.link.extract'));
+                    } elseif ($event->service === 'Metadata') {
+                        $updateStatus(__('telegram.soundcloud.handlers.link.thumnail'));
+                    }
                 });
+
+                $track->send();
+                try {
+                    SpiritBox::deleteMessage($chatId, $messageId);
+                } catch (\Throwable $e) {
+                    Log::debug('SoundCloud status message cleanup failed', ['error' => $e->getMessage()]);
+                }
             } catch (ProtectedMediaException) {
-                SpiritBox::editMessageText(text: __('telegram.soundcloud.protected'), chatId: $message->chat->id, messageId: $message->messageId);
+                $updateStatus(__('telegram.soundcloud.protected'));
+            } catch (\Throwable $e) {
+                report($e);
+                $updateStatus(__('telegram.soundcloud.handlers.link.error'));
+            } finally {
+                $lock->release();
             }
         });
+    }
+
+    private function applyUserLocale(): void
+    {
+        try {
+            $user = Auth::guard('telegram')->user();
+            if ($user !== null) {
+                app()->setLocale($user->language_code ?: 'en');
+            }
+        } catch (\Throwable) {
+        }
     }
 }

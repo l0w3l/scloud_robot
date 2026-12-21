@@ -3,13 +3,28 @@
 declare(strict_types=1);
 
 return [
+    'common' => ['busy' => 'This file is already downloading. Please wait a little and try again.'],
     'tiktok' => ['inline' => ['title' => 'Download TikTok video', 'description' => 'Select this result to download and send a video up to 50 MB.', 'loading' => 'Downloading TikTok video…'], 'error' => 'Could not download TikTok video. Check the link: the video must be public and under 50 MB.'],
+    'generic' => [
+        'status' => ['metadata' => 'Collecting metadata…', 'download' => 'Downloading…'],
+        'choose_format' => 'Choose a format:',
+        'source' => 'Open source',
+        'error' => 'Could not download media. Check the link: the file must be public and under 50 MB.',
+        'error_large' => 'The file is larger than 50 MB and cannot be sent.',
+        'inline' => [
+            'video_title' => 'Download media',
+            'video_description' => 'Video or photo up to 50 MB from {host}',
+            'audio_title' => 'Download audio (MP3)',
+            'audio_description' => 'Extract audio up to 50 MB',
+            'loading' => 'Downloading media…',
+        ],
+    ],
     'commands' => [
         'start' => <<<'EOT'
 Hello! 👋
 I'm @scloud_robot — your assistant for finding and downloading tracks.
 
-You can also send YouTube and TikTok video links in private messages.
+You can also send YouTube, TikTok, Instagram, X (Twitter) and other yt-dlp-supported links in private messages or inline mode.
 
 What I can do:
 
@@ -28,6 +43,7 @@ EOT
         'protected' => 'This track is DRM protected and cannot be downloaded by the bot. Please choose another track.',
         'handlers' => [
             'link' => [
+                'error' => 'Could not download the track. Check the link and try again later.',
                 'error_large' => 'File too heavy and cannot be downloaded',
                 'metadata' => 'Initialize...',
                 'download' => 'Download...',

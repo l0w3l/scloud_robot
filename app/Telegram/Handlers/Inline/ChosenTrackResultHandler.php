@@ -29,6 +29,9 @@ class ChosenTrackResultHandler
 
         $track = SoundcloudTrack::whereSoundcloudId($trackId)
             ->first();
+        if ($track === null) {
+            return;
+        }
         /** @var User */
         $user = Auth::guard('telegram')->user();
 

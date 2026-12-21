@@ -24,7 +24,7 @@ class UploadTiktokJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 660;
+    public int $timeout = 900;
 
     public function __construct(public Update $context, public string $url) {}
 
@@ -35,6 +35,20 @@ class UploadTiktokJob implements ShouldQueue
             if ($this->context->chosenInlineResult !== null && $inlineId === null) {
                 return;
             }
+            $lock = Cache::lock('tiktok:'.hash('sha256', $this->url), 1050);
+            if (! $lock->get()) {
+                try {
+                    if ($inlineId !== null) {
+                        app(InlineDownloadStatus::class)->update($inlineId, __('telegram.common.busy'), TiktokInlineService::keyboard($this->url));
+                    } else {
+                        SpiritBox::replyMessage(text: __('telegram.common.busy'));
+                    }
+                } catch (\Throwable) {
+                }
+
+                return;
+            }
+
             $directory = storage_path('app/tiktok/'.Str::uuid());
             try {
                 $fileId = $inlineId === null ? null : Cache::get(TiktokInlineService::cacheKey($this->url));
@@ -78,6 +92,7 @@ class UploadTiktokJob implements ShouldQueue
                 }
             } finally {
                 File::deleteDirectory($directory);
+                $lock->release();
             }
         });
     }

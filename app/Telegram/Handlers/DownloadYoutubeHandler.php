@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Telegram\Handlers;
 
+use App\Jobs\Telegram\Generic\PrepareGenericMediaJob;
 use App\Jobs\Telegram\Youtube\PullMetadataJob;
 use App\Models\YoutubeVideo;
+use App\Services\Media\MediaUrlValidator;
 use App\Services\Telegram\TelegramServiceInterface;
 use App\Telegram\Keyboards\Inline\Youtube\ChoseFormat\ChoseFormatInlineKeyboardFactory;
 use Lowel\Telepath\Facades\Extrasense;
@@ -28,6 +30,11 @@ class DownloadYoutubeHandler
             return;
         } elseif (is_string($videoUrl)) {
             PullMetadataJob::dispatch(Extrasense::update(), "https://youtu.be/{$videoUrl}")->onQueue('downloads');
+        } else {
+            $genericUrl = app(MediaUrlValidator::class)->extractFromText($message->text ?? '', false);
+            if ($genericUrl !== null) {
+                PrepareGenericMediaJob::dispatch(Extrasense::update(), $genericUrl)->onQueue('downloads');
+            }
         }
     }
 }

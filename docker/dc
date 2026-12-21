@@ -52,10 +52,11 @@ COMPOSE_BASE="docker compose -p $PROJECT_NAME $ENV_FILES $COMPOSE_FILES"
 init_storage() {
     echo "Initializing storage and logs for $ENV (Project: $PROJECT_NAME)..."
     
-    DIRS=("$STORAGE_NGINX" "$STORAGE_FPM")
+    DIRS=("$STORAGE_NGINX" "$STORAGE_FPM" "${STORAGE_YTDLP:-./ytdlp}")
     for dir in "${DIRS[@]}"; do
         mkdir -p "$dir"
     done
+    chmod 750 "${STORAGE_YTDLP:-./ytdlp}"
 
     LOG_FILES=(
         "$STORAGE_FPM/logs/fpm-php.www.log"
@@ -94,33 +95,37 @@ case "$1" in
         ;;
     exec)
         shift
-        $COMPOSE_BASE exec -it -u root "$@"
+        $COMPOSE_BASE exec -it "$@"
         ;;
     artisan)
         shift
-        $COMPOSE_BASE exec -it -u root fpm php artisan "$@"
+        $COMPOSE_BASE exec -it fpm php artisan "$@"
+        ;;
+    ytdlp)
+        shift
+        $COMPOSE_BASE exec -it scheduler php artisan ytdlp:update "$@"
         ;;
     composer)
         shift
-        $COMPOSE_BASE exec -it -u root app fpm composer "$@"
+        $COMPOSE_BASE exec -it fpm composer "$@"
         ;;
     tinker)
-        $COMPOSE_BASE exec -it -u root fpm php artisan tinker
+        $COMPOSE_BASE exec -it fpm php artisan tinker
         ;;
     test)
         shift
-        $COMPOSE_BASE exec -it -u root fpm php artisan test "$@"
+        $COMPOSE_BASE exec -it fpm php artisan test "$@"
         ;;
     npm)
         shift
-        $COMPOSE_BASE exec -it -u root vite npm "$@"
+        $COMPOSE_BASE exec -it vite npm "$@"
         ;;
     status)
         $COMPOSE_BASE ps
         ;;
     *)
         if [ -z "$1" ]; then
-            echo "Usage: ./dc [dev|prod] [up|down|restart|build|logs|exec|artisan|composer|tinker|test|npm|status]"
+            echo "Usage: ./dc [dev|prod] [up|down|restart|build|logs|exec|artisan|ytdlp|composer|tinker|test|npm|status]"
             exit 1
         fi
         $COMPOSE_BASE "$@"

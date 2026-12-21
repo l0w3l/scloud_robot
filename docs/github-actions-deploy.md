@@ -65,12 +65,14 @@ ssh-keygen -t ed25519 -f ./scdl-actions -C github-actions-scdl
 1. Собирает PHP Docker-образ, устанавливает зависимости, запускает тесты.
 2. Проверяет shell-синтаксис и Compose-конфигурацию.
 3. Подключается по SSH с проверкой host key.
-4. На сервере блокирует параллельный деплой через flock, получает `main`, проверяет SHA.
+4. На сервере блокирует параллельный деплой через flock, создаёт `docker/ytdlp`
+   (managed-бинарник yt-dlp вне кода), получает `main`, проверяет SHA.
 5. Делает PostgreSQL dump в `storage/app/backups`.
-6. Останавливает HTTP и scheduler, ждёт завершения текущих заданий до 700 секунд,
+6. Останавливает HTTP и scheduler, ждёт завершения текущих заданий до 1000 секунд,
    останавливает PHP и переключает код на SHA прошедшего CI коммита.
-7. Собирает образы, запускает setup (dependencies/assets/migrations/cache),
-   пересоздаёт сервисы и проверяет локальный `/up`.
+7. Собирает образы, запускает setup (dependencies/assets/migrations/cache + попытка
+   `ytdlp:update`), пересоздаёт сервисы (включая `ytdlp-pot`) и проверяет локальный
+   `/up` и `php artisan ytdlp:status --json`.
 
 **Это деплой с простоем**, включая время сборки образа и установки зависимостей.
 Для первого небольшого VPS это простой воспроизводимый вариант. Для минимального
@@ -96,8 +98,10 @@ Concurrency GitHub не отменяет текущий deployment при нов
 срок хранения: workflow сам старые резервные копии не удаляет.
 
 После деплоя проверить `/start`, inline-поиск, воспроизведение MP3-превью,
-скачивание SoundCloud/YouTube/TikTok. `/up` проверяет запуск Laravel,
-но не гарантирует работоспособность Telegram, Redis, площадок или очереди.
+скачивание SoundCloud/YouTube/TikTok и generic-ссылку (например, Instagram).
+`/up` проверяет запуск Laravel, но не гарантирует работоспособность Telegram,
+Redis, площадок или очереди; `ytdlp:status` показывает активный бинарник,
+FFmpeg/Deno и версию последнего обновления.
 
 ## Переход с предыдущей конфигурации
 
@@ -106,18 +110,18 @@ Concurrency GitHub не отменяет текущий deployment при нов
 До регистрации секрета старые входящие webhook будут отклоняться с 403, и Telegram
 повторит доставку. После смены секрета всегда регистрировать webhook заново.
 
-Telepath 1.0 использует новый API: handlers перенесены на методы контроллеров,
+Telepath 1.1 (совместим с 1.0) использует новый API: handlers перенесены на методы контроллеров,
 middleware — на Laravel handle(), клавиатуры — на getters/setters. Наш `/api/webhook`
 сохранён и обрабатывает inline синхронно, без очереди. TELEPATH_HOOK_ASYNC больше не нужен.
 
 Сервис `downloads` обязателен: он обслуживает загрузки/подготовку файлов.
 Новые updates обрабатываются сразу в webhook. Вне Docker нужен процесс
-`php artisan queue:work --queue=downloads --sleep=0 --timeout=660` с Redis
-block_for=5 и retry_after=720. Сервис `queue` оставлен для завершения старых
+`php artisan queue:work --queue=downloads --sleep=0 --timeout=960` с Redis
+block_for=5 и retry_after=1020 (минимум 1020 также задан в конфиге). Сервис `queue` оставлен для завершения старых
 заданий default; старые inline-запросы он не переотправляет.
 
 При переходе на синхронный inline пересобрать PHP-образ и пересоздать fpm, nginx,
-queue и downloads, выполнить setup для config/routes cache. Одного restart недостаточно:
+queue, downloads, scheduler и ytdlp-pot, выполнить setup для config/routes cache. Одного restart недостаточно:
 Nginx отправляет preview-запросы на новый FPM-порт 9001. Основной пул 9000
 использует FPM_WEB_WORKERS (по умолчанию 12), preview-пул ограничен 2 процессами.
 

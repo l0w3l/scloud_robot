@@ -126,11 +126,15 @@ class User extends Authenticatable
      */
     public function searchTracks(string $rawText, int $offset, int $limit): Collection
     {
+        $needle = '%'.mb_strtolower($rawText).'%';
+
         return $this->soundcloudTracks()
-            ->whereRaw('LOWER(title) LIKE ?', ["%{$rawText}%"])
-            ->orWhereRaw('LOWER(track) LIKE ?', ["%{$rawText}%"])
-            ->orWhereRaw('LOWER(artists) LIKE ?', ["%{$rawText}%"])
-            ->orWhereRaw('LOWER(uploader) LIKE ?', ["%{$rawText}%"])
+            ->where(function ($query) use ($needle): void {
+                $query->whereRaw('LOWER(title) LIKE ?', [$needle])
+                    ->orWhereRaw('LOWER(track) LIKE ?', [$needle])
+                    ->orWhereRaw('LOWER(artists) LIKE ?', [$needle])
+                    ->orWhereRaw('LOWER(uploader) LIKE ?', [$needle]);
+            })
             ->latest()
             ->offset($offset)
             ->limit($limit)

@@ -7,10 +7,13 @@ namespace App\Telegram\Handlers\Inline;
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Exceptions\TooLargeFileForDownloadException;
+use App\Models\GenericMedia;
 use App\Models\SoundcloudSearchTrack;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use App\Models\YoutubeVideoFormat;
+use App\Services\Media\MediaUrlValidator;
+use App\Services\Telegram\GenericInlineService;
 use App\Services\Telegram\Inline\InlineAnswer;
 use App\Services\Telegram\TelegramServiceInterface;
 use App\Services\Telegram\TiktokInlineService;
@@ -55,6 +58,7 @@ class SearchTracksHandler
             return;
         }
 
+        $offset = min(max(0, (int) $inlineQuery->offset), 1000);
         $existedTrack = $telegramService->resolveSoundcloudLink($inlineQuery->query);
 
         if ($existedTrack !== null) {
@@ -71,11 +75,44 @@ class SearchTracksHandler
             return;
         }
 
+        $urlValidator = app(MediaUrlValidator::class);
+        if ($urlValidator->containsUrl($inlineQuery->query)) {
+            $genericUrl = $urlValidator->extractFromText($inlineQuery->query, false);
+            if ($genericUrl === null) {
+                app(InlineAnswer::class)->send($inlineQuery->id, [], cacheTime: 1);
+
+                return;
+            }
+
+            $genericInline = app(GenericInlineService::class);
+            $answer = app(InlineAnswer::class)->send(
+                inlineQueryId: $inlineQuery->id,
+                results: $genericInline->results($genericUrl),
+                cacheTime: 5,
+                isPersonal: true,
+                button: new InlineQueryResultsButton('@'.Extrasense::profile()->username, startParameter: 'add'),
+            );
+            if ($answer instanceof FailResult
+                && (str_contains(strtolower($answer->description ?? ''), 'file')
+                    || str_contains(strtolower($answer->description ?? ''), 'identifier'))) {
+                GenericMedia::query()->where('url_hash', hash('sha256', $genericUrl))->first()?->formats()->update(['file_id' => null]);
+                app(InlineAnswer::class)->send(
+                    inlineQueryId: $inlineQuery->id,
+                    results: $genericInline->results($genericUrl, false),
+                    cacheTime: 5,
+                    isPersonal: true,
+                    button: new InlineQueryResultsButton('@'.Extrasense::profile()->username, startParameter: 'add'),
+                );
+            }
+
+            return;
+        }
+
         if (empty($rawText)) {
             $user = Auth::guard('telegram')->user();
 
             $tracksByUser = $user->soundcloudTracks()
-                ->offset((int) $inlineQuery->offset)
+                ->offset($offset)
                 ->limit(self::LIMIT)
                 ->latest('user_soundcloud_tracks.updated_at')
                 ->get();
@@ -83,9 +120,12 @@ class SearchTracksHandler
             self::answerInlineQuerySoundcloud($tracksByUser->all());
         } else {
             try {
-                $tracksFromSearch = $telegramService->smartSoundcloudSearch($rawText, (int) $inlineQuery->offset, self::LIMIT);
+                $tracksFromSearch = $telegramService->smartSoundcloudSearch(mb_substr($rawText, 0, 200), $offset, self::LIMIT);
             } catch (ProcessTimedOutException|BadFormatsException $e) {
                 Log::notice('Inline search unavailable', ['reason' => class_basename($e)]);
+                $tracksFromSearch = [];
+            } catch (\Throwable $e) {
+                Log::warning('Inline search failed', ['reason' => class_basename($e)]);
                 $tracksFromSearch = [];
             }
 
@@ -101,6 +141,12 @@ class SearchTracksHandler
             try {
                 $metadata = $telegramService->collectSoundcloudMetadata($trackUrl);
             } catch (TooLargeFileForDownloadException) {
+                app(InlineAnswer::class)->send(
+                    inlineQueryId: Extrasense::update()->inlineQuery->id,
+                    results: [],
+                    cacheTime: 1,
+                );
+
                 return;
             }
 
@@ -141,7 +187,7 @@ class SearchTracksHandler
                 ],
                 cacheTime: 5,
                 isPersonal: true,
-                nextOffset: count($trackInfoCollection) >= self::LIMIT ? (string) ((int) Extrasense::update()->inlineQuery->offset + self::LIMIT) : '',
+                nextOffset: count($trackInfoCollection) >= self::LIMIT ? (string) (min(1000, (int) Extrasense::update()->inlineQuery->offset) + self::LIMIT) : '',
                 button: new InlineQueryResultsButton('@'.Extrasense::profile()->username, startParameter: 'add'),
             );
         }
@@ -150,25 +196,32 @@ class SearchTracksHandler
     public static function resolveInlineQueryResultSoundcloud(SoundcloudTrack|SoundcloudTrackInfoData $trackInfo): InlineQueryResult
     {
         if ($trackInfo instanceof SoundcloudTrack) {
+            $coverUrl = $trackInfo->thumbnails()->latest()->value('url');
+
             return new InlineQueryResultCachedAudio(
                 id: 'soundcloud_tracks_'.$trackInfo->soundcloud_id,
                 audioFileId: $trackInfo->file_id,
                 caption: '@'.Extrasense::profile()->username,
                 replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $trackInfo->page_url,
-                    'cover_url' => $trackInfo->thumbnails->last()?->url ?? $trackInfo->page_url,
+                    'cover_url' => is_string($coverUrl) && $coverUrl !== '' ? $coverUrl : $trackInfo->page_url,
                 ])->build(),
             );
         } else {
+            $lastThumbnail = collect($trackInfo->thumbnails?->toArray() ?? [])->last();
+            $coverUrl = is_array($lastThumbnail) && is_string($lastThumbnail['url'] ?? null)
+                ? $lastThumbnail['url']
+                : $trackInfo->webpage_url;
+
             return new InlineQueryResultAudio(
                 id: 'soundcloud_search_tracks_'.$trackInfo->soundcloud_id,
                 audioUrl: route('soundcloud.stream', ['hash' => base64_encode($trackInfo->webpage_url)]).'.mp3?v=30',
-                title: $trackInfo->track,
-                performer: $trackInfo->uploader,
+                title: (string) ($trackInfo->track ?? $trackInfo->title ?? 'Track'),
+                performer: (string) ($trackInfo->uploader ?? ''),
                 audioDuration: 30,
                 replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $trackInfo->webpage_url,
-                    'cover_url' => $trackInfo->thumbnails->toCollection()->last()->url,
+                    'cover_url' => $coverUrl,
                 ])->build(), // Telegram поймет, что это короткий фрагмент
 
                 inputMessageContent: new InputTextMessageContent(

@@ -14,9 +14,8 @@ scripts_folder=/usr/local/bin/scripts
 
 log "Starting setup..."
 
-# Drop stale routes before Composer scripts boot the updated SDK.
-# This file is generated and will be rebuilt after installation.
-rm -f /var/www/html/bootstrap/cache/routes-*.php
+# Drop stale caches before Composer scripts boot the updated application.
+rm -f /var/www/html/bootstrap/cache/routes-*.php /var/www/html/bootstrap/cache/config.php /var/www/html/bootstrap/cache/events.php
 
 # Composer
 if [ -f "composer.json" ]; then
@@ -41,6 +40,9 @@ php artisan migrate --force
 php artisan config:cache
 php artisan route:cache
 php artisan view:cache
+
+log "Updating yt-dlp..."
+php artisan ytdlp:update || log "WARNING: yt-dlp update failed; continuing with the current binary"
 
 touch /var/www/html/.setup_done
 log "Setup completed successfully."

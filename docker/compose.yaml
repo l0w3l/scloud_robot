@@ -1,3 +1,7 @@
+x-ytdlp-managed-dir: &ytdlp-managed-dir /var/lib/ytdlp
+x-ytdlp-volume-ro: &ytdlp-volume-ro "${STORAGE_YTDLP:-./ytdlp}:/var/lib/ytdlp:ro"
+x-ytdlp-volume-rw: &ytdlp-volume-rw "${STORAGE_YTDLP:-./ytdlp}:/var/lib/ytdlp:rw"
+
 services:
   nginx:
     build: ./nginx
@@ -20,10 +24,13 @@ services:
     user: "${HOST_UID}:${HOST_GID}"
     environment:
       FPM_WEB_WORKERS: "${FPM_WEB_WORKERS:-12}"
+      YTDLP_MANAGED_DIR: *ytdlp-managed-dir
+      YTDLP_POT_PROVIDER_URL: ${YTDLP_POT_PROVIDER_URL-http://ytdlp-pot:4416}
     networks:
       - backend
     volumes:
       - "${STORAGE_APP}:/var/www/html"
+      - *ytdlp-volume-ro
     restart: unless-stopped
 
   postgres:
@@ -47,28 +54,22 @@ services:
     environment:
       APP_ENV: "${APP_ENV:-production}"
       APP_VITE_DEV: "${APP_VITE_DEV:-false}"
+      YTDLP_MANAGED_DIR: *ytdlp-managed-dir
+      YTDLP_POT_PROVIDER_URL: ${YTDLP_POT_PROVIDER_URL-http://ytdlp-pot:4416}
     restart: "no"
     entrypoint: ["bash", "/usr/local/bin/scripts/setup.sh"]
     volumes:
       - "${STORAGE_APP}:/var/www/html"
+      - *ytdlp-volume-rw
 
   scheduler:
     build:
       context: ./php
     user: "${HOST_UID}:${HOST_GID}"
-    networks:
-      - backend
-    restart: always
-    entrypoint: [ "bash", "/usr/local/bin/scripts/laravel_scheduler.sh" ]
-    volumes:
-      - "${STORAGE_APP}:/var/www/html"
-
-  # Compatibility worker for jobs queued before synchronous webhooks were deployed.
-  queue:
-    build:
-      context: ./php
-    user: "${HOST_UID}:${HOST_GID}"
-    stop_grace_period: 700s
+    stop_grace_period: 180s
+    environment:
+      YTDLP_MANAGED_DIR: *ytdlp-managed-dir
+      YTDLP_POT_PROVIDER_URL: ${YTDLP_POT_PROVIDER_URL-http://ytdlp-pot:4416}
     logging:
       options:
         max-size: "10m"
@@ -76,22 +77,62 @@ services:
     networks:
       - backend
     restart: always
+    entrypoint: [ "bash", "/usr/local/bin/scripts/laravel_scheduler.sh" ]
+    volumes:
+      - "${STORAGE_APP}:/var/www/html"
+      - *ytdlp-volume-rw
+
+  # Compatibility worker for jobs queued before synchronous webhooks were deployed.
+  queue:
+    build:
+      context: ./php
+    user: "${HOST_UID}:${HOST_GID}"
+    stop_grace_period: 1020s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      YTDLP_MANAGED_DIR: *ytdlp-managed-dir
+      YTDLP_POT_PROVIDER_URL: ${YTDLP_POT_PROVIDER_URL-http://ytdlp-pot:4416}
+    networks:
+      - backend
+    restart: always
     entrypoint: [ "bash", "/usr/local/bin/scripts/laravel_queue.sh" ]
     volumes:
       - "${STORAGE_APP}:/var/www/html"
+      - *ytdlp-volume-ro
   downloads:
     build:
       context: ./php
     user: "${HOST_UID}:${HOST_GID}"
-    stop_grace_period: 700s
+    stop_grace_period: 1020s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       WORKER_QUEUES: downloads
+      YTDLP_MANAGED_DIR: *ytdlp-managed-dir
+      YTDLP_POT_PROVIDER_URL: ${YTDLP_POT_PROVIDER_URL-http://ytdlp-pot:4416}
     networks:
       - backend
     restart: unless-stopped
     entrypoint: ["bash", "/usr/local/bin/scripts/laravel_queue.sh"]
     volumes:
       - "${STORAGE_APP}:/var/www/html"
+      - *ytdlp-volume-ro
+  ytdlp-pot:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    init: true
+    restart: unless-stopped
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - backend
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped

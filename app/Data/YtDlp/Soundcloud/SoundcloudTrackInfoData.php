@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Data\YtDlp\Soundcloud;
 
 use Spatie\LaravelData\Attributes\Computed;
@@ -14,25 +16,25 @@ class SoundcloudTrackInfoData extends Data
 
     public function __construct(
         int $id,
-        public string $uploader,
-        public int $uploader_id,
-        public int $timestamp,
-        public string $title,
-        public string $track,
-        public ?string $description,
+        public ?string $uploader = null,
+        public ?int $uploader_id = null,
+        public ?int $timestamp = null,
+        public ?string $title = null,
+        public ?string $track = null,
+        public ?string $description = null,
         /** @var DataCollection<SoundcloudThumbnailData> */
         #[DataCollectionOf(SoundcloudThumbnailData::class)]
-        public ?DataCollection $thumbnails,
-        public float $duration,
+        public ?DataCollection $thumbnails = null,
+        public ?float $duration = null,
         /** @var string[] */
-        public ?array $genres,
+        public ?array $genres = null,
         /** @var string[] */
-        public ?array $tags,
+        public ?array $tags = null,
         /** @var string[] */
-        public ?array $artists,
+        public ?array $artists = null,
         /** @var DataCollection<SoundcloudFormatData> */
         #[DataCollectionOf(SoundcloudFormatData::class)]
-        public ?DataCollection $formats,
+        public ?DataCollection $formats = null,
         public string $webpage_url = '',
         public string $page_url = '',
         public string $short_url = '',

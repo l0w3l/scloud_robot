@@ -37,7 +37,10 @@ RUN mv /root/.deno/bin/deno /usr/local/bin/deno
 RUN python3 -m venv /opt/venv
 RUN /opt/venv/bin/pip install --no-cache-dir \
       "yt-dlp[default,curl-cffi]" \
-      yt-dlp-ejs
+      yt-dlp-ejs \
+      bgutil-ytdlp-pot-provider==2.0.2 \
+ && /opt/venv/bin/yt-dlp --version \
+ && /opt/venv/bin/python3 -c "import yt_dlp_ejs, curl_cffi"
 RUN docker-php-ext-configure gd --with-jpeg --with-webp
 RUN docker-php-ext-install \
     gmp \
@@ -58,6 +61,8 @@ RUN docker-php-ext-install \
 # Добавляем путь к venv в PATH
 ENV FPM_WEB_WORKERS=12
 ENV PATH="/opt/venv/bin:$PATH"
+ENV DENO_DIR=/var/www/html/storage/app/yt-dlp-cache/deno
+ENV XDG_CACHE_HOME=/var/www/html/storage/app/yt-dlp-cache
 
 # Install Composer
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer

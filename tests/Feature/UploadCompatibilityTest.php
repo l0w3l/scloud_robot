@@ -154,6 +154,8 @@ it('passes a SoundCloud local file to the current SDK transport', function () {
         expect(fn () => SoundcloudTrack::createFrom($path, $metadata))
             ->toThrow(RuntimeException::class, 'upload intercepted before persistence');
     } finally {
-        unlink($path);
+        if (is_file($path)) {
+            unlink($path);
+        }
     }
 });

@@ -9,6 +9,7 @@ use App\Models\YoutubeVideoFormat;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
+use Phptg\BotApi\FailResult;
 use Phptg\BotApi\Type\InputMediaAudio;
 use Phptg\BotApi\Type\InputMediaVideo;
 
@@ -37,18 +38,20 @@ class ChosenYoutubeLinkResultHandler
         }
 
         if ($videoFormat->file_id) {
-            SpiritBox::editMessageMedia(
+            $result = SpiritBox::editMessageMedia(
                 media: $videoFormat->resolution === 'audio only'
                     ? new InputMediaAudio($videoFormat->file_id)
                     : new InputMediaVideo($videoFormat->file_id),
                 inlineMessageId: $chosenResult->inlineMessageId,
                 replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $videoFormat->video->url(),
-                    'cover_url' => $videoFormat->video->thumbnail,
+                    'cover_url' => $videoFormat->video->thumbnail ?? $videoFormat->video->url(),
                 ])->build(),
             );
-
-            return;
+            if (! $result instanceof FailResult || str_contains($result->description ?? '', 'message is not modified')) {
+                return;
+            }
+            $videoFormat->update(['file_id' => null]);
         }
 
         UploadVideoAsInlineJob::dispatch(Extrasense::update(), $videoFormat)->onQueue('downloads');

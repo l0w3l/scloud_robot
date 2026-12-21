@@ -1,6 +1,13 @@
 <?php
 
+use App\Data\YtDlp\Generic\GenericFormatData;
+use App\Data\YtDlp\Generic\GenericMediaData;
+use App\Data\YtDlp\Soundcloud\SoundcloudFormatData;
+use App\Data\YtDlp\Soundcloud\SoundcloudThumbnailData;
+use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Spatie\LaravelData\DataCollection;
 
 return [
 
@@ -113,5 +120,25 @@ return [
     */
 
     'prefix' => env('CACHE_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-cache-'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Serializable Classes
+    |--------------------------------------------------------------------------
+    |
+    | Explicit allow-list of classes that may be unserialized from cache.
+    | Needed for cached yt-dlp metadata DTOs (Laravel 13+).
+    |
+    */
+
+    'serializable_classes' => [
+        GenericFormatData::class,
+        GenericMediaData::class,
+        SoundcloudFormatData::class,
+        SoundcloudThumbnailData::class,
+        SoundcloudTrackInfoData::class,
+        Collection::class,
+        DataCollection::class,
+    ],
 
 ];

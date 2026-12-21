@@ -8,7 +8,8 @@ use App\Data\YtDlp\EventData;
 
 final class Feeder
 {
-    private string $buffer = '';
+    /** @var array<string, string> */
+    private array $buffers = [];
 
     public function __construct(
         private readonly OutputParser $parser,
@@ -19,16 +20,17 @@ final class Feeder
      */
     public function feed(string $chunk, string $stream): array
     {
+        $key = in_array($stream, ['err', 'stderr'], true) ? 'stderr' : 'stdout';
         // нормализуем переносы, потому что yt-dlp может писать \r\n или просто \n
-        $this->buffer .= str_replace("\r\n", "\n", $chunk);
+        $this->buffers[$key] = ($this->buffers[$key] ?? '').str_replace("\r\n", "\n", $chunk);
 
         $events = [];
 
-        while (($pos = strpos($this->buffer, "\n")) !== false) {
-            $line = substr($this->buffer, 0, $pos);
-            $this->buffer = substr($this->buffer, $pos + 1);
+        while (($pos = strpos($this->buffers[$key], "\n")) !== false) {
+            $line = substr($this->buffers[$key], 0, $pos);
+            $this->buffers[$key] = substr($this->buffers[$key], $pos + 1);
 
-            $evt = $this->parser->parseLine($line, $stream);
+            $evt = $this->parser->parseLine($line, $key);
             if ($evt) {
                 $events[] = $evt;
             }
@@ -39,9 +41,10 @@ final class Feeder
 
     public function flush(string $stream = 'stdout'): ?EventData
     {
-        $tail = trim($this->buffer);
-        $this->buffer = '';
+        $key = in_array($stream, ['err', 'stderr'], true) ? 'stderr' : 'stdout';
+        $tail = trim($this->buffers[$key] ?? '');
+        $this->buffers[$key] = '';
 
-        return $tail !== '' ? $this->parser->parseLine($tail, $stream) : null;
+        return $tail !== '' ? $this->parser->parseLine($tail, $key) : null;
     }
 }

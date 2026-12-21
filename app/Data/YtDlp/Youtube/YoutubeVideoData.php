@@ -11,16 +11,16 @@ class YoutubeVideoData extends Data
         #[MapInputName('id')]
         public string $youtube_id,
         public string $title,
-        public ?string $fulltitle,
-        public ?string $thumbnail,
-        public ?int $duration,
+        public ?string $fulltitle = null,
+        public ?string $thumbnail = null,
+        public ?int $duration = null,
         /** @var string[] */
-        public array $categories,
+        public array $categories = [],
         /** @var string[] */
-        public array $tags,
+        public array $tags = [],
         /** @var YoutubeVideoFormatData[] */
-        public array $formats,
+        public array $formats = [],
         /** @var YoutubeThumdnailData[] */
-        public array $thumbnails,
+        public array $thumbnails = [],
     ) {}
 }

@@ -15,7 +15,7 @@ class InlineAnswer
 
     public function send(string $inlineQueryId, array $results, int $cacheTime = 1, bool $isPersonal = true, ?string $nextOffset = null, ?InlineQueryResultsButton $button = null): bool|FailResult
     {
-        for ($attempt = 0; $attempt < 2; $attempt++) {
+        foreach ([0, 1] as $attempt) {
             if (! $this->context->current()) {
                 return false;
             }
@@ -28,14 +28,18 @@ class InlineAnswer
 
                 return $result;
             } catch (ConnectionException|CurlException $e) {
-                if ($attempt === 1 || $this->context->remaining() < 2) {
-                    Log::warning('Inline answer connection failed', ['query_id' => $inlineQueryId]);
-
+                Log::warning('Inline answer connection failed', ['query_id' => $inlineQueryId]);
+                if ($attempt === 1 || ! $this->canRetry()) {
                     return false;
                 }
             }
         }
 
         return false;
+    }
+
+    private function canRetry(): bool
+    {
+        return $this->context->remaining() >= 2;
     }
 }

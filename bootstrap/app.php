@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\DeduplicateTelegramUpdate;
 use App\Http\Middleware\VerifyTelegramWebhook;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -13,7 +14,8 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(VerifyTelegramWebhook::class);
-        $middleware->validateCsrfTokens(except: ['api/webhook', 'telepath/*']);
+        $middleware->append(DeduplicateTelegramUpdate::class);
+        $middleware->preventRequestForgery(except: ['api/webhook', 'telepath/*']);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

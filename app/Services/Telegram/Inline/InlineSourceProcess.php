@@ -10,29 +10,40 @@ class InlineSourceProcess
 {
     public function __construct(private InlineRequestContext $context) {}
 
-    public function run(array $command, int $normalTimeout = 120)
+    /**
+     * @param  array<int, string>  $command
+     * @param  array<string, string>  $environment
+     */
+    public function run(array $command, int $normalTimeout = 120, array $environment = [])
     {
         if (! $this->context->active()) {
-            return Process::timeout($normalTimeout)->run($command);
+            $pending = Process::timeout($normalTimeout);
+            if ($environment !== []) {
+                $pending->env($environment);
+            }
+
+            return $pending->run($command);
         }
-        if (! $this->context->current()) {
-            throw new SupersededInlineRequest;
-        }
-        $timeout = $this->context->sourceTimeout($normalTimeout);
+        $timeout = max(1, (int) ceil($this->context->sourceTimeout($normalTimeout)));
         $started = microtime(true);
-        $process = Process::timeout($timeout)->start($command);
+        $pending = Process::timeout($timeout);
+        if ($environment !== []) {
+            $pending->env($environment);
+        }
+        $process = $pending->start($command);
         try {
-            while ($process->running()) {
+            while (true) {
                 if (! $this->context->current()) {
                     throw new SupersededInlineRequest;
+                }
+                if (! $process->running()) {
+                    return $process->wait();
                 }
                 if (microtime(true) - $started >= $timeout) {
                     throw new BadFormatsException('Inline source exceeded its time budget');
                 }
                 usleep(50_000);
             }
-
-            return $process->wait();
         } finally {
             if ($process->running()) {
                 try {

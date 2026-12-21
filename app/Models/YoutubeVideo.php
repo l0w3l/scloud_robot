@@ -65,18 +65,24 @@ class YoutubeVideo extends Model
     public static function createFor(YoutubeVideoData $youtubeVideoData): self
     {
         return DB::transaction(function () use ($youtubeVideoData) {
-            $thumnail = collect($youtubeVideoData->thumbnails)->filter(
-                fn (YoutubeThumdnailData $thumbnail) => ! ($thumbnail->width > 320 || $thumbnail->width === null || $thumbnail->height > 320 || $thumbnail->height === null)
+            $thumbnail = collect($youtubeVideoData->thumbnails)->filter(
+                fn (YoutubeThumdnailData $thumbnail) => $thumbnail->url !== ''
+                    && ! ($thumbnail->width > 320 || $thumbnail->width === null || $thumbnail->height > 320 || $thumbnail->height === null)
             )->last();
 
-            $yourubeVideo = self::create([
-                ...$youtubeVideoData->toArray(),
-                'thumbnail' => $thumnail->url ?? $youtubeVideoData->thumbnail,
-            ]);
+            $youtubeVideo = self::firstOrCreate(
+                ['youtube_id' => $youtubeVideoData->youtube_id],
+                [
+                    ...$youtubeVideoData->toArray(),
+                    'thumbnail' => $thumbnail->url ?? ($youtubeVideoData->thumbnail ?: null),
+                ]
+            );
 
-            $yourubeVideo->formats()->createMany($youtubeVideoData->toArray()['formats']);
+            if ($youtubeVideo->wasRecentlyCreated) {
+                $youtubeVideo->formats()->createMany($youtubeVideoData->toArray()['formats']);
+            }
 
-            return $yourubeVideo;
+            return $youtubeVideo;
         });
     }
 

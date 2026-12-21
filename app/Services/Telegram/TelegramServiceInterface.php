@@ -6,6 +6,8 @@ namespace App\Services\Telegram;
 
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Data\YtDlp\Youtube\YoutubeVideoData;
+use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
+use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use Lowel\LaravelServiceMaker\Services\ServiceInterface;
@@ -21,8 +23,15 @@ interface TelegramServiceInterface extends ServiceInterface
 
     public function resolveSoundcloudLink(string $rawText): null|string|SoundcloudTrack;
 
+    /**
+     * @throws ProtectedMediaException
+     * @throws TooLargeFileForDownloadException
+     */
     public function collectSoundcloudMetadata(string $trackUrl): SoundcloudTrackInfoData;
 
+    /**
+     * @throws ProtectedMediaException
+     */
     public function downloadSoundcloudTrack(string $trackUrl, SoundcloudTrackInfoData $metadata, ?callable $eventHadnler = null): SoundcloudTrack;
 
     /**

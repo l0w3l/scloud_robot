@@ -10,9 +10,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
+use Phptg\BotApi\FailResult;
 use Phptg\BotApi\Type\InputFile;
 use Phptg\BotApi\Type\Message;
 use Phptg\BotApi\Type\ReplyParameters;
@@ -147,40 +149,93 @@ class SoundcloudTrack extends Model
 
     public static function createFrom(string $filePath, SoundcloudTrackInfoData $metadata): self
     {
-        $thumbnail = $metadata->thumbnails->toCollection()->where('width', 300)->where('height', 300)->first();
-        $cover = $metadata->thumbnails->toCollection()->last();
+        try {
+            $lastThumbnail = collect($metadata->thumbnails?->toArray() ?? [])->last();
+            $coverUrl = is_array($lastThumbnail) && is_string($lastThumbnail['url'] ?? null)
+                ? $lastThumbnail['url']
+                : ($metadata->page_url ?: $metadata->webpage_url);
 
-        $message = SpiritBox::sendAudio(
-            new InputFile($filePath),
-            config('services.telegram.storage_chat_id'),
-            thumbnail: null,
-            caption: '@'.Extrasense::profile()->username,
-            replyMarkup: (new TrackInlineKeyboardFactory)->make([
-                'song_url' => $metadata->page_url,
-                'cover_url' => $cover->url,
-            ])->build()
-        );
+            $message = SpiritBox::sendAudio(
+                new InputFile($filePath),
+                config('services.telegram.storage_chat_id'),
+                thumbnail: null,
+                caption: '@'.Extrasense::profile()->username,
+                replyMarkup: (new TrackInlineKeyboardFactory)->make([
+                    'song_url' => $metadata->page_url ?: $metadata->webpage_url,
+                    'cover_url' => $coverUrl,
+                ])->build()
+            );
+            if ($message instanceof FailResult) {
+                throw new \RuntimeException('Telegram rejected the track upload: '.($message->description ?? 'unknown error'));
+            }
+            $fileId = $message->audio?->fileId;
+            if (! is_string($fileId) || $fileId === '') {
+                throw new \RuntimeException('Telegram did not return an audio file_id.');
+            }
 
-        $soundcloudTrack = self::create([
-            ...$metadata->toArray(),
-            'file_id' => $message->audio->fileId,
-        ]);
+            $title = $metadata->title ?: ($metadata->track ?: 'Track');
+            $track = $metadata->track ?: $title;
 
-        $soundcloudTrack->thumbnails()->createMany($metadata->thumbnails->toArray());
-        $soundcloudTrack->formats()->createMany($metadata->formats->toArray());
+            $soundcloudTrack = DB::transaction(function () use ($metadata, $fileId, $title, $track): self {
+                $existing = self::whereSoundcloudId($metadata->soundcloud_id)->first();
+                $attributes = [
+                    'file_id' => $fileId,
+                    'uploader' => $metadata->uploader ?: 'Unknown',
+                    'uploader_id' => $metadata->uploader_id ?? 0,
+                    'timestamp' => $metadata->timestamp ? Carbon::createFromTimestamp($metadata->timestamp) : now(),
+                    'title' => $title,
+                    'track' => $track,
+                    'description' => $metadata->description,
+                    'duration' => $metadata->duration ?? 0,
+                    'page_url' => $metadata->page_url ?: $metadata->webpage_url,
+                    'short_url' => $metadata->short_url ?: ($existing?->short_url),
+                    'genres' => $metadata->genres,
+                    'tags' => $metadata->tags,
+                    'artists' => $metadata->artists,
+                ];
 
-        $soundcloudTrack->users()->attach(Auth::guard('telegram')->user());
+                if ($existing !== null) {
+                    $existing->update($attributes);
+                    $existing->thumbnails()->delete();
+                    $existing->formats()->delete();
+                    $soundcloudTrack = $existing;
+                } else {
+                    $soundcloudTrack = self::create([
+                        'soundcloud_id' => $metadata->soundcloud_id,
+                        ...$attributes,
+                    ]);
+                }
 
-        File::delete($filePath);
+                $thumbnails = $metadata->thumbnails?->toArray() ?? [];
+                if ($thumbnails !== []) {
+                    $soundcloudTrack->thumbnails()->createMany($thumbnails);
+                }
+                $formats = array_map(static fn (array $format): array => [
+                    'format_id' => (string) ($format['format_id'] ?? ''),
+                    'url' => (string) ($format['url'] ?? ''),
+                    'protocol' => (string) ($format['protocol'] ?? ''),
+                    'quality' => (int) ($format['quality'] ?? 0),
+                    'filesize_approx' => (int) ($format['filesize_approx'] ?? 0),
+                    'format' => (string) ($format['format'] ?? ''),
+                ], $metadata->formats?->toArray() ?? []);
+                if ($formats !== []) {
+                    $soundcloudTrack->formats()->createMany($formats);
+                }
 
-        return $soundcloudTrack;
+                $soundcloudTrack->users()->syncWithoutDetaching([Auth::guard('telegram')->user()->id]);
+
+                return $soundcloudTrack;
+            });
+
+            return $soundcloudTrack;
+        } finally {
+            File::delete($filePath);
+        }
     }
 
-    public function send(): Message
+    public function send(): Message|FailResult
     {
-        $thumbnail = $this->thumbnails()->where('width', 300)->where('height', 300)->first();
-        /** @var ?SoundcloudThumbnail */
-        $cover = $this->thumbnails()->latest()->first();
+        $coverUrl = $this->thumbnails()->latest()->value('url');
         $context = Extrasense::message();
 
         return SpiritBox::sendAudio(
@@ -189,7 +244,7 @@ class SoundcloudTrack extends Model
             replyParameters: new ReplyParameters($context->messageId, $context->chat->id),
             replyMarkup: (new TrackInlineKeyboardFactory)->make([
                 'song_url' => $this->page_url,
-                'cover_url' => $cover->url,
+                'cover_url' => is_string($coverUrl) && $coverUrl !== '' ? $coverUrl : $this->page_url,
             ])->build()
         );
     }
@@ -199,10 +254,14 @@ class SoundcloudTrack extends Model
      */
     public static function search(string $rawText, int $offset, int $limit): Collection
     {
-        return self::whereRaw('LOWER(title) LIKE ?', ["%{$rawText}%"])
-            ->orWhereRaw('LOWER(track) LIKE ?', ["%{$rawText}%"])
-            ->orWhereRaw('LOWER(artists) LIKE ?', ["%{$rawText}%"])
-            ->orWhereRaw('LOWER(uploader) LIKE ?', ["%{$rawText}%"])
+        $needle = '%'.mb_strtolower($rawText).'%';
+
+        return self::where(function ($query) use ($needle): void {
+            $query->whereRaw('LOWER(title) LIKE ?', [$needle])
+                ->orWhereRaw('LOWER(track) LIKE ?', [$needle])
+                ->orWhereRaw('LOWER(artists) LIKE ?', [$needle])
+                ->orWhereRaw('LOWER(uploader) LIKE ?', [$needle]);
+        })
             ->offset($offset)
             ->limit($limit)
             ->get();

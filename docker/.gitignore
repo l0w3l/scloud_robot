@@ -3,3 +3,4 @@ docker-compose.yml
 compose.server.yaml
 
 postgres/data/
+ytdlp/

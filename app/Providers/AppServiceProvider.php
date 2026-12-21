@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Auth\TelegramGuard;
 use App\Services\Telegram\Inline\InlineApiTransport;
 use App\Services\Telegram\Inline\InlineRequestContext;
+use App\Services\Telegram\TimeoutTransport;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -32,8 +33,14 @@ class AppServiceProvider extends ServiceProvider
             return new TelegramBotApi(
                 token: Extrasense::profile()->token,
                 baseUrl: config('telepath.base_uri'),
-                transport: $inline ? app(InlineApiTransport::class) : null,
-                logger: $inline ? null : logger(),
+                transport: $inline
+                    ? app(InlineApiTransport::class)
+                    : new TimeoutTransport(
+                        connectTimeout: 5,
+                        requestTimeout: (float) config('services.telegram.request_timeout', 30),
+                        uploadTimeout: (float) config('services.telegram.upload_timeout', 180),
+                    ),
+                logger: ! $inline && (bool) config('telepath.log_api_calls', false) ? logger() : null,
             );
         });
         // Inline media URLs must stay public HTTPS behind a TLS reverse proxy.

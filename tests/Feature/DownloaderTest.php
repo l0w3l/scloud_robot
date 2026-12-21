@@ -62,11 +62,13 @@ it('installs only a checksum verified working release', function () {
         '*/SHA2-256SUMS' => Http::response(hash('sha256', $binary).'  yt-dlp'),
         '*/yt-dlp' => Http::response($binary),
     ]);
-    Process::fake();
+    Process::fake(['*' => Process::result(output: '2026.10.21')]);
     try {
         $this->artisan('ytdlp:update')->assertSuccessful();
         expect(file_get_contents(storage_path('app/bin/yt-dlp')))->toBe($binary);
-        Process::assertRan(fn ($process) => $process->command === [$temporaryStorage.'/app/bin/yt-dlp.new', '--version']);
+        Process::assertRan(fn ($process) => str_starts_with($process->command[0], $temporaryStorage.'/app/bin/yt-dlp.')
+            && str_ends_with($process->command[0], '.new')
+            && $process->command[1] === '--version');
     } finally {
         app()->useStoragePath($originalStorage);
         File::deleteDirectory($temporaryStorage);

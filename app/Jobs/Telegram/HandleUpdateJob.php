@@ -4,6 +4,7 @@ namespace App\Jobs\Telegram;
 
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Cache;
 use Lowel\Telepath\Core\Router\TelegramDispatcher;
 use Phptg\BotApi\Type\Update\Update;
 
@@ -17,8 +18,16 @@ class HandleUpdateJob implements ShouldQueue
     {
         $update = Update::fromJson($this->json);
         // Drain legacy jobs without replaying query IDs that expired while queued.
-        if ($update->inlineQuery === null) {
-            $dispatcher->dispatch($update);
+        if ($update->inlineQuery !== null) {
+            return;
+        }
+        if (Cache::add('telegram:update:'.$update->updateId, true, now()->addMinutes(10))) {
+            try {
+                $dispatcher->dispatch($update);
+            } catch (\Throwable $e) {
+                Cache::forget('telegram:update:'.$update->updateId);
+                throw $e;
+            }
         }
     }
 }

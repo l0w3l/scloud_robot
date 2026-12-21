@@ -8,10 +8,11 @@ class YoutubeVideoFormatData extends Data
 {
     public function __construct(
         public string $format_id,
-        public ?int $filesize,
-        public ?int $width,
-        public ?int $height,
-        public ?string $file_id,
-        public ?string $resolution,
+        public ?int $filesize = null,
+        public ?int $width = null,
+        public ?int $height = null,
+        public ?string $file_id = null,
+        public ?string $resolution = null,
+        public ?int $filesize_approx = null,
     ) {}
 }
