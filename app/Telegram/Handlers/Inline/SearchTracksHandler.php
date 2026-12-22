@@ -30,7 +30,6 @@ use Lowel\Telepath\Facades\Extrasense;
 use Phptg\BotApi\FailResult;
 use Phptg\BotApi\Type\Inline\InlineQueryResult;
 use Phptg\BotApi\Type\Inline\InlineQueryResultArticle;
-use Phptg\BotApi\Type\Inline\InlineQueryResultAudio;
 use Phptg\BotApi\Type\Inline\InlineQueryResultCachedAudio;
 use Phptg\BotApi\Type\Inline\InlineQueryResultCachedVideo;
 use Phptg\BotApi\Type\Inline\InlineQueryResultsButton;
@@ -213,23 +212,21 @@ class SearchTracksHandler
                 ])->build(),
             );
         } else {
-            $coverUrl = app(SoundcloudCoverService::class)->bestUrl($trackInfo->thumbnails?->toArray() ?? [])
-                ?: $trackInfo->webpage_url;
+            $coverImageUrl = app(SoundcloudCoverService::class)->bestUrl($trackInfo->thumbnails?->toArray() ?? []);
+            $performer = trim((string) ($trackInfo->uploader ?? ''));
 
-            return new InlineQueryResultAudio(
+            return new InlineQueryResultArticle(
                 id: 'soundcloud_search_tracks_'.$trackInfo->soundcloud_id,
-                audioUrl: route('soundcloud.stream', ['hash' => base64_encode($trackInfo->webpage_url)]).'.mp3?v=30',
                 title: (string) ($trackInfo->track ?? $trackInfo->title ?? 'Track'),
-                performer: (string) ($trackInfo->uploader ?? ''),
-                audioDuration: 30,
-                replyMarkup: (new TrackInlineKeyboardFactory)->make([
-                    'song_url' => $trackInfo->webpage_url,
-                    'cover_url' => $coverUrl,
-                ])->build(), // Telegram поймет, что это короткий фрагмент
-
+                description: $performer !== '' ? $performer : null,
+                thumbnailUrl: $coverImageUrl,
                 inputMessageContent: new InputTextMessageContent(
                     __('telegram.soundcloud.inline.chosen.initial')
-                )
+                ),
+                replyMarkup: (new TrackInlineKeyboardFactory)->make([
+                    'song_url' => $trackInfo->webpage_url,
+                    'cover_url' => $coverImageUrl ?: $trackInfo->webpage_url,
+                ])->build(),
             );
         }
     }

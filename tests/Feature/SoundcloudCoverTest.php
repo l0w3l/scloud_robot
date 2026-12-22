@@ -3,6 +3,7 @@
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Models\SoundcloudTrack;
 use App\Services\Media\SoundcloudCoverService;
+use App\Telegram\Handlers\Inline\SearchTracksHandler;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Lowel\Telepath\Facades\SpiritBox;
@@ -62,6 +63,26 @@ it('does not fetch non-SoundCloud cover URLs', function () {
     expect($service->prepare('https://example.com/cover.jpg'))->toBeNull();
     expect($service->bestUrl([['url' => 'https://example.com/cover.jpg', 'width' => 500]]))->toBeNull();
     Http::assertNothingSent();
+});
+
+it('returns uncached SoundCloud search results as cover articles without audio previews', function () {
+    $track = SoundcloudTrackInfoData::from([
+        'id' => 321,
+        'uploader' => 'Artist',
+        'title' => 'Track title',
+        'webpage_url' => 'https://soundcloud.com/artist/track',
+        'page_url' => 'https://soundcloud.com/artist/track',
+        'thumbnails' => [['url' => 'https://i1.sndcdn.com/artworks-track-original.jpg', 'width' => null, 'height' => null]],
+    ]);
+
+    $result = SearchTracksHandler::resolveInlineQueryResultSoundcloud($track)->toRequestArray();
+
+    expect($result['type'])->toBe('article')
+        ->and($result['id'])->toBe('soundcloud_search_tracks_321')
+        ->and($result['title'])->toBe('Track title')
+        ->and($result['description'])->toBe('Artist')
+        ->and($result['thumbnail_url'])->toBe('https://i1.sndcdn.com/artworks-track-original.jpg')
+        ->and($result)->not->toHaveKey('audio_url');
 });
 
 it('uploads a prepared cover thumbnail together with a SoundCloud track', function () {
