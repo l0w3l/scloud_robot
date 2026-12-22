@@ -115,3 +115,26 @@ it('generates a thirty second preview by default', function () {
         File::delete($path);
     }
 });
+
+it('embeds the cover into generated preview audio', function () {
+    $url = 'https://soundcloud.com/test/cover-'.uniqid();
+    $path = FFMpegService::fragmentPath($url);
+    $cover = tempnam(sys_get_temp_dir(), 'cover-');
+    file_put_contents($cover, 'jpeg');
+    Process::fake(function ($process) use ($cover) {
+        $command = $process->command;
+        expect($command)->toContain($cover)
+            ->and($command)->toContain('attached_pic')
+            ->and(end($command))->not->toBe($cover);
+        file_put_contents(end($command), 'complete MP3');
+
+        return Process::result();
+    });
+    try {
+        expect((new FFMpegService)->getFragmentPath($url, 'https://cdn.example.com/audio', 30, $cover))->toBe($path);
+        expect(file_get_contents($path))->toBe('complete MP3');
+    } finally {
+        File::delete($path);
+        @unlink($cover);
+    }
+});

@@ -85,7 +85,7 @@ class UploadTrackAsInlineJob implements ShouldQueue
                         media: new InputMediaAudio($existedTrack->file_id),
                         replyMarkup: (new TrackInlineKeyboardFactory)->make([
                             'song_url' => $existedTrack->page_url,
-                            'cover_url' => $existedTrack->thumbnails()->latest()->value('url') ?: $existedTrack->page_url,
+                            'cover_url' => $existedTrack->coverUrl() ?: $existedTrack->page_url,
                         ])->build(),
                     );
                     if (! $result instanceof FailResult || str_contains($result->description ?? '', 'message is not modified')) {
@@ -116,7 +116,7 @@ class UploadTrackAsInlineJob implements ShouldQueue
                     media: new InputMediaAudio($track->file_id),
                     replyMarkup: (new TrackInlineKeyboardFactory)->make([
                         'song_url' => $this->trackUrl,
-                        'cover_url' => collect($metadata->thumbnails?->toArray() ?? [])->last()['url'] ?? $this->trackUrl,
+                        'cover_url' => $track->coverUrl() ?: $this->trackUrl,
                     ])->build(),
                 );
                 if ($result instanceof FailResult && ! str_contains($result->description ?? '', 'message is not modified')) {

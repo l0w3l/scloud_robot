@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Services\FFMpeg\FFMpegService;
 use App\Services\FFMpeg\FFMpegServiceInterface;
+use App\Services\Media\SoundcloudCoverService;
+use App\Services\YtDlp\Soundcloud\SoundcloudService;
 use App\Services\YtDlp\YtDlpServiceFactory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -22,11 +24,18 @@ class StreamController extends Controller
                 $key = 'stream:'.md5($url);
                 // Resolve once across simultaneous HEAD/GET requests.
                 $streamUrl = Cache::lock('resolve:'.md5($url), 35)->block(25, fn () => $ytDlpServiceFactory->soundcloud()->streamUrl($url));
+                $coverPath = null;
                 try {
-                    $file = $fFMpegService->getFragmentPath($url, $streamUrl, 30);
+                    $coverUrl = app(SoundcloudService::class)->coverUrl($url);
+                    $coverPath = app(SoundcloudCoverService::class)->prepare($coverUrl);
+                    $file = $fFMpegService->getFragmentPath($url, $streamUrl, 30, $coverPath);
                 } catch (\Throwable $e) {
                     Cache::forget($key); // A signed CDN URL may have expired.
                     throw $e;
+                } finally {
+                    if ($coverPath !== null && is_file($coverPath)) {
+                        @unlink($coverPath);
+                    }
                 }
             }
 

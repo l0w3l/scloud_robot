@@ -415,6 +415,40 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         return is_array($blocked) && array_key_exists($soundcloudId, $blocked);
     }
 
+    public function coverUrl(string $trackUrl): ?string
+    {
+        $cached = Cache::get('soundcloud:cover:'.md5($trackUrl));
+
+        return is_string($cached) && $cached !== '' ? $cached : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $track
+     */
+    private function rememberCoverUrl(string $trackUrl, array $track): void
+    {
+        $artwork = $track['artwork_url'] ?? null;
+        if (! is_string($artwork) || ! str_starts_with($artwork, 'https://')) {
+            $user = is_array($track['user'] ?? null) ? $track['user'] : [];
+            $artwork = $user['avatar_url'] ?? null;
+        }
+        if (! is_string($artwork) || ! str_starts_with($artwork, 'https://')) {
+            return;
+        }
+
+        $thumbnails = $this->mapThumbnails($artwork);
+        $url = null;
+        foreach ($thumbnails as $thumbnail) {
+            if (is_string($thumbnail['url'] ?? null)) {
+                $url = $thumbnail['url'];
+            }
+        }
+
+        if ($url !== null) {
+            Cache::put('soundcloud:cover:'.md5($trackUrl), $url, 3600);
+        }
+    }
+
     public function streamUrl(string $trackUrl): string
     {
         $this->assertTrackUrl($trackUrl);
@@ -463,6 +497,7 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         if (! is_array($track)) {
             throw new BadFormatsException('SoundCloud resolve returned an invalid payload');
         }
+        $this->rememberCoverUrl($trackUrl, $track);
         if (is_numeric($track['id'] ?? null) && $this->isTrackBlocked((int) $track['id'])) {
             throw new ProtectedMediaException('SoundCloud track is DRM protected');
         }

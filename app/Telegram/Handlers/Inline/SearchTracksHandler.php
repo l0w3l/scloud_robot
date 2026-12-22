@@ -8,12 +8,14 @@ use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
+use App\Jobs\Telegram\Soundcloud\RefreshSoundcloudTrackThumbnailJob;
 use App\Models\GenericMedia;
 use App\Models\SoundcloudSearchTrack;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use App\Models\YoutubeVideoFormat;
 use App\Services\Media\MediaUrlValidator;
+use App\Services\Media\SoundcloudCoverService;
 use App\Services\Telegram\GenericInlineService;
 use App\Services\Telegram\Inline\InlineAnswer;
 use App\Services\Telegram\TelegramServiceInterface;
@@ -22,6 +24,7 @@ use App\Services\YtDlp\Tiktok\TiktokService;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Lowel\Telepath\Facades\Extrasense;
 use Phptg\BotApi\FailResult;
@@ -197,7 +200,8 @@ class SearchTracksHandler
     public static function resolveInlineQueryResultSoundcloud(SoundcloudTrack|SoundcloudTrackInfoData $trackInfo): InlineQueryResult
     {
         if ($trackInfo instanceof SoundcloudTrack) {
-            $coverUrl = $trackInfo->thumbnails()->latest()->value('url');
+            self::refreshThumbnailIfNeeded($trackInfo);
+            $coverUrl = $trackInfo->coverUrl();
 
             return new InlineQueryResultCachedAudio(
                 id: 'soundcloud_tracks_'.$trackInfo->soundcloud_id,
@@ -205,14 +209,12 @@ class SearchTracksHandler
                 caption: '@'.Extrasense::profile()->username,
                 replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $trackInfo->page_url,
-                    'cover_url' => is_string($coverUrl) && $coverUrl !== '' ? $coverUrl : $trackInfo->page_url,
+                    'cover_url' => $coverUrl ?: $trackInfo->page_url,
                 ])->build(),
             );
         } else {
-            $lastThumbnail = collect($trackInfo->thumbnails?->toArray() ?? [])->last();
-            $coverUrl = is_array($lastThumbnail) && is_string($lastThumbnail['url'] ?? null)
-                ? $lastThumbnail['url']
-                : $trackInfo->webpage_url;
+            $coverUrl = app(SoundcloudCoverService::class)->bestUrl($trackInfo->thumbnails?->toArray() ?? [])
+                ?: $trackInfo->webpage_url;
 
             return new InlineQueryResultAudio(
                 id: 'soundcloud_search_tracks_'.$trackInfo->soundcloud_id,
@@ -229,6 +231,27 @@ class SearchTracksHandler
                     __('telegram.soundcloud.inline.chosen.initial')
                 )
             );
+        }
+    }
+
+    private static function refreshThumbnailIfNeeded(SoundcloudTrack $track): void
+    {
+        if ($track->thumbnail_synced_at !== null || ! is_string($track->file_id) || $track->file_id === '') {
+            return;
+        }
+
+        if (! Cache::add('soundcloud:thumb-refresh:'.$track->id, true, 3600)) {
+            return;
+        }
+
+        try {
+            RefreshSoundcloudTrackThumbnailJob::dispatch($track->id)->onQueue('downloads');
+        } catch (\Throwable $e) {
+            Cache::forget('soundcloud:thumb-refresh:'.$track->id);
+            Log::debug('SoundCloud thumbnail refresh dispatch failed', [
+                'track_id' => $track->id,
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 

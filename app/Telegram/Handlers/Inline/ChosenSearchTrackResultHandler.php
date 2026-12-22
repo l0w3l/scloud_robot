@@ -45,7 +45,7 @@ class ChosenSearchTrackResultHandler
                 media: new InputMediaAudio($existedTrack->file_id),
                 replyMarkup: (new TrackInlineKeyboardFactory)->make([
                     'song_url' => $existedTrack->page_url,
-                    'cover_url' => $existedTrack->thumbnails()->latest()->value('url') ?: $existedTrack->page_url,
+                    'cover_url' => $existedTrack->coverUrl() ?: $existedTrack->page_url,
                 ])->build(),
             );
             if (! $result instanceof FailResult || str_contains($result->description ?? '', 'message is not modified')) {

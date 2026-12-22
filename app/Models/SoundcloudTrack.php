@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
+use App\Services\Media\SoundcloudCoverService;
 use App\Telegram\Keyboards\Inline\Soundcloud\Track\TrackInlineKeyboardFactory;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -61,6 +62,7 @@ use Phptg\BotApi\Type\ReplyParameters;
  *
  * @property string|null $file_id
  * @property string|null $short_url
+ * @property Carbon|null $thumbnail_synced_at
  *
  * @method static \Illuminate\Database\Eloquent\Builder<static>|SoundcloudTrack whereFileId($value)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|SoundcloudTrack whereShortUrl($value)
@@ -91,6 +93,7 @@ class SoundcloudTrack extends Model
         'duration',
         'page_url',
         'short_url',
+        'thumbnail_synced_at',
         'genres',
         'tags',
         'artists',
@@ -111,6 +114,7 @@ class SoundcloudTrack extends Model
             'genres' => 'array',
             'tags' => 'array',
             'artists' => 'array',
+            'thumbnail_synced_at' => 'datetime',
             'created_at' => 'datetime',
             'updated_at' => 'datetime',
         ];
@@ -149,22 +153,31 @@ class SoundcloudTrack extends Model
 
     public static function createFrom(string $filePath, SoundcloudTrackInfoData $metadata): self
     {
+        $thumbnailPath = null;
         try {
-            $lastThumbnail = collect($metadata->thumbnails?->toArray() ?? [])->last();
-            $coverUrl = is_array($lastThumbnail) && is_string($lastThumbnail['url'] ?? null)
-                ? $lastThumbnail['url']
-                : ($metadata->page_url ?: $metadata->webpage_url);
+            $thumbnails = $metadata->thumbnails?->toArray() ?? [];
+            $coverService = app(SoundcloudCoverService::class);
+            $artworkUrl = $coverService->bestUrl($thumbnails);
+            $thumbnailPath = $coverService->prepare($artworkUrl);
+            $coverUrl = $artworkUrl ?: ($metadata->page_url ?: $metadata->webpage_url);
+            $thumbnailSyncedAt = $thumbnailPath !== null || $artworkUrl === null ? now() : null;
 
-            $message = SpiritBox::sendAudio(
-                new InputFile($filePath),
-                config('services.telegram.storage_chat_id'),
-                thumbnail: null,
-                caption: '@'.Extrasense::profile()->username,
-                replyMarkup: (new TrackInlineKeyboardFactory)->make([
-                    'song_url' => $metadata->page_url ?: $metadata->webpage_url,
-                    'cover_url' => $coverUrl,
-                ])->build()
-            );
+            try {
+                $message = SpiritBox::sendAudio(
+                    new InputFile($filePath),
+                    config('services.telegram.storage_chat_id'),
+                    thumbnail: $thumbnailPath !== null ? new InputFile($thumbnailPath) : null,
+                    caption: '@'.Extrasense::profile()->username,
+                    replyMarkup: (new TrackInlineKeyboardFactory)->make([
+                        'song_url' => $metadata->page_url ?: $metadata->webpage_url,
+                        'cover_url' => $coverUrl,
+                    ])->build()
+                );
+            } finally {
+                if ($thumbnailPath !== null && is_file($thumbnailPath)) {
+                    File::delete($thumbnailPath);
+                }
+            }
             if ($message instanceof FailResult) {
                 throw new \RuntimeException('Telegram rejected the track upload: '.($message->description ?? 'unknown error'));
             }
@@ -176,7 +189,7 @@ class SoundcloudTrack extends Model
             $title = $metadata->title ?: ($metadata->track ?: 'Track');
             $track = $metadata->track ?: $title;
 
-            $soundcloudTrack = DB::transaction(function () use ($metadata, $fileId, $title, $track): self {
+            $soundcloudTrack = DB::transaction(function () use ($metadata, $fileId, $title, $track, $thumbnailSyncedAt): self {
                 $existing = self::whereSoundcloudId($metadata->soundcloud_id)->first();
                 $attributes = [
                     'file_id' => $fileId,
@@ -189,6 +202,7 @@ class SoundcloudTrack extends Model
                     'duration' => $metadata->duration ?? 0,
                     'page_url' => $metadata->page_url ?: $metadata->webpage_url,
                     'short_url' => $metadata->short_url ?: ($existing?->short_url),
+                    'thumbnail_synced_at' => $thumbnailSyncedAt,
                     'genres' => $metadata->genres,
                     'tags' => $metadata->tags,
                     'artists' => $metadata->artists,
@@ -233,9 +247,16 @@ class SoundcloudTrack extends Model
         }
     }
 
+    public function coverUrl(): ?string
+    {
+        $thumbnails = $this->relationLoaded('thumbnails') ? $this->thumbnails : $this->thumbnails()->get();
+
+        return app(SoundcloudCoverService::class)->bestUrl($thumbnails);
+    }
+
     public function send(): Message|FailResult
     {
-        $coverUrl = $this->thumbnails()->latest()->value('url');
+        $coverUrl = $this->coverUrl();
         $context = Extrasense::message();
 
         return SpiritBox::sendAudio(
@@ -244,7 +265,7 @@ class SoundcloudTrack extends Model
             replyParameters: new ReplyParameters($context->messageId, $context->chat->id),
             replyMarkup: (new TrackInlineKeyboardFactory)->make([
                 'song_url' => $this->page_url,
-                'cover_url' => is_string($coverUrl) && $coverUrl !== '' ? $coverUrl : $this->page_url,
+                'cover_url' => $coverUrl ?: $this->page_url,
             ])->build()
         );
     }
