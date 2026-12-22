@@ -8,10 +8,14 @@ use App\Services\Telegram\TelegramService;
 use App\Services\Telegram\TelegramServiceInterface;
 use App\Services\YtDlp\Soundcloud\SoundcloudService;
 use App\Services\YtDlp\YtDlpServiceFactory;
+use App\Telegram\Keyboards\Inline\Soundcloud\Playlist\Buttons\CancelSoundcloudPlaylistButton;
+use App\Telegram\Keyboards\Inline\Soundcloud\Playlist\Buttons\ConfirmSoundcloudPlaylistButton;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
+use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
 use Phptg\BotApi\TelegramBotApi;
 use Phptg\BotApi\Transport\ApiResponse;
@@ -109,7 +113,7 @@ it('resolves SoundCloud playlist links including short share links', function ()
     Http::assertSentCount(1);
 });
 
-it('dispatches playlist track jobs with a shared status message and track limit', function () {
+it('asks for confirmation with a bright button and stores the pending playlist', function () {
     config([
         'services.soundcloud.client_id' => str_repeat('a', 32),
         'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
@@ -136,8 +140,10 @@ it('dispatches playlist track jobs with a shared status message and track limit'
     Process::fake();
     Bus::fake();
 
+    $posts = [];
     $transport = Mockery::mock(TransportInterface::class);
-    $transport->shouldReceive('post')->zeroOrMoreTimes()->andReturnUsing(function ($endpoint, $body) {
+    $transport->shouldReceive('post')->zeroOrMoreTimes()->andReturnUsing(function ($endpoint, $body) use (&$posts) {
+        $posts[] = [$endpoint, json_decode($body, true)];
         if (str_ends_with($endpoint, '/sendMessage')) {
             return new ApiResponse(200, json_encode(['ok' => true, 'result' => [
                 'message_id' => 55,
@@ -162,6 +168,84 @@ it('dispatches playlist track jobs with a shared status message and track limit'
 
     (new UploadSoundcloudPlaylistJob($update, 'https://soundcloud.com/artist/sets/test'))->handle();
 
+    Bus::assertNotDispatched(UploadSoundcloudPlaylistTrackJob::class);
+
+    $edit = collect($posts)->first(fn (array $post) => str_ends_with($post[0], '/editMessageText'));
+    expect($edit)->not->toBeNull()
+        ->and($edit[1]['text'])->toContain('Test Set')
+        ->and($edit[1]['text'])->toContain('Tracks to download: 2')
+        ->and($edit[1]['text'])->toContain('<tg-emoji')
+        ->and($edit[1]['text'])->toContain('First Track');
+
+    $rows = $edit[1]['reply_markup']['inline_keyboard'];
+    expect($rows)->toHaveCount(1)
+        ->and($rows[0])->toHaveCount(2)
+        ->and($rows[0][0]['text'])->toBe('Download 2')
+        ->and($rows[0][0]['style'])->toBe('success')
+        ->and($rows[0][0]['icon_custom_emoji_id'])->toBe('5237699328843200968')
+        ->and($rows[0][1]['style'])->toBe('danger');
+    expect(strlen($rows[0][0]['callback_data']))->toBeLessThanOrEqual(64);
+
+    $prefix = ConfirmSoundcloudPlaylistButton::getCallbackDataId();
+    $token = substr($rows[0][0]['callback_data'], strlen($prefix));
+    $cached = Cache::get('soundcloud:playlist:pending:'.$token);
+    expect($cached)->toBeArray()
+        ->and($cached['total'])->toBe(2)
+        ->and($cached['available'])->toBe(3)
+        ->and($cached['chat_id'])->toBe(123)
+        ->and($cached['message_id'])->toBe(55)
+        ->and($cached['user_id'])->toBe(77)
+        ->and($cached['tracks'])->toHaveCount(2)
+        ->and($cached['tracks'][0]['url'])->toBe('https://soundcloud.com/artist/track-201');
+    Process::assertNothingRan();
+});
+
+it('starts playlist downloads when the confirmation button is clicked', function () {
+    config(['ytdlp.playlist_max_tracks' => 50]);
+    Bus::fake();
+    $token = 'confirm-token';
+    Cache::put('soundcloud:playlist:pending:'.$token, [
+        'playlist_url' => 'https://soundcloud.com/artist/sets/test',
+        'title' => 'Test Set',
+        'uploader' => 'Artist Name',
+        'available' => 2,
+        'total' => 2,
+        'tracks' => [
+            ['url' => 'https://soundcloud.com/artist/track-201', 'title' => 'First Track'],
+            ['url' => 'https://soundcloud.com/artist/track-202', 'title' => 'Second Track'],
+        ],
+        'chat_id' => 123,
+        'message_id' => 55,
+        'user_id' => 77,
+    ], now()->addMinutes(30));
+
+    $posts = [];
+    $transport = Mockery::mock(TransportInterface::class);
+    $transport->shouldReceive('post')->zeroOrMoreTimes()->andReturnUsing(function ($endpoint, $body) use (&$posts) {
+        $posts[] = [$endpoint, json_decode($body, true)];
+
+        return new ApiResponse(200, '{"ok":true,"result":true}');
+    });
+    SpiritBox::swap(new TelegramBotApi('test', transport: $transport));
+    $update = Update::fromJson(json_encode([
+        'update_id' => 510,
+        'callback_query' => [
+            'id' => 'confirm-callback',
+            'from' => ['id' => 77, 'is_bot' => false, 'first_name' => 'Test'],
+            'message' => [
+                'message_id' => 55,
+                'date' => time(),
+                'chat' => ['id' => 123, 'type' => 'private'],
+                'text' => 'Test Set',
+            ],
+            'chat_instance' => 'instance',
+            'data' => ConfirmSoundcloudPlaylistButton::getCallbackDataId().$token,
+        ],
+    ]));
+
+    Extrasense::imaginate($update, fn () => (new ConfirmSoundcloudPlaylistButton)->handle());
+
+    expect(Cache::has('soundcloud:playlist:pending:'.$token))->toBeFalse();
     Bus::assertDispatchedTimes(UploadSoundcloudPlaylistTrackJob::class, 2);
     Bus::assertDispatched(UploadSoundcloudPlaylistTrackJob::class, fn (UploadSoundcloudPlaylistTrackJob $job) => $job->trackUrl === 'https://soundcloud.com/artist/track-201'
         && $job->position === 1
@@ -172,7 +256,61 @@ it('dispatches playlist track jobs with a shared status message and track limit'
     Bus::assertDispatched(UploadSoundcloudPlaylistTrackJob::class, fn (UploadSoundcloudPlaylistTrackJob $job) => $job->trackUrl === 'https://soundcloud.com/artist/track-202'
         && $job->position === 2
         && $job->total === 2);
-    Process::assertNothingRan();
+
+    $edit = collect($posts)->first(fn (array $post) => str_ends_with($post[0], '/editMessageText'));
+    expect($edit)->not->toBeNull()
+        ->and($edit[1]['text'])->toContain('Test Set')
+        ->and($edit[1]['text'])->toContain('▰▰▰▰▰▱▱▱▱▱')
+        ->and($edit[1])->not->toHaveKey('reply_markup');
+});
+
+it('cancels a pending playlist from the cancel button', function () {
+    $token = 'cancel-token';
+    Cache::put('soundcloud:playlist:pending:'.$token, [
+        'playlist_url' => 'https://soundcloud.com/artist/sets/test',
+        'title' => 'Test Set',
+        'uploader' => 'Artist Name',
+        'available' => 2,
+        'total' => 2,
+        'tracks' => [
+            ['url' => 'https://soundcloud.com/artist/track-201', 'title' => 'First Track'],
+        ],
+        'chat_id' => 123,
+        'message_id' => 55,
+        'user_id' => 77,
+    ], now()->addMinutes(30));
+
+    $posts = [];
+    $transport = Mockery::mock(TransportInterface::class);
+    $transport->shouldReceive('post')->zeroOrMoreTimes()->andReturnUsing(function ($endpoint, $body) use (&$posts) {
+        $posts[] = [$endpoint, json_decode($body, true)];
+
+        return new ApiResponse(200, '{"ok":true,"result":true}');
+    });
+    SpiritBox::swap(new TelegramBotApi('test', transport: $transport));
+    $update = Update::fromJson(json_encode([
+        'update_id' => 520,
+        'callback_query' => [
+            'id' => 'cancel-callback',
+            'from' => ['id' => 77, 'is_bot' => false, 'first_name' => 'Test'],
+            'message' => [
+                'message_id' => 55,
+                'date' => time(),
+                'chat' => ['id' => 123, 'type' => 'private'],
+                'text' => 'Test Set',
+            ],
+            'chat_instance' => 'instance',
+            'data' => CancelSoundcloudPlaylistButton::getCallbackDataId().$token,
+        ],
+    ]));
+
+    Extrasense::imaginate($update, fn () => (new CancelSoundcloudPlaylistButton)->handle());
+
+    expect(Cache::has('soundcloud:playlist:pending:'.$token))->toBeFalse();
+    $edit = collect($posts)->first(fn (array $post) => str_ends_with($post[0], '/editMessageText'));
+    expect($edit)->not->toBeNull()
+        ->and($edit[1]['text'])->toContain('Playlist download cancelled.')
+        ->and($edit[1])->not->toHaveKey('reply_markup');
 });
 
 it('reuses a cached SoundCloud track for a playlist without replying to the link', function () {
@@ -241,5 +379,12 @@ it('reuses a cached SoundCloud track for a playlist without replying to the link
         ->and($audioPost[1]['audio'])->toBe('cached-file')
         ->and($audioPost[1])->not->toHaveKey('reply_parameters')
         ->and($track->fresh()->file_id)->toBe('cached-file');
+    $statusPost = collect($posts)->last(fn (array $post) => str_ends_with($post[0], '/editMessageText'));
+    expect($statusPost)->not->toBeNull()
+        ->and($statusPost[1]['text'])->toContain('▰▰▰▰▰▱▱▱▱▱')
+        ->and($statusPost[1]['text'])->toContain('1/2')
+        ->and($statusPost[1]['text'])->toContain('50%')
+        ->and($statusPost[1]['text'])->toContain('Done')
+        ->and($statusPost[1]['text'])->toContain('<tg-emoji');
     Process::assertNothingRan();
 });

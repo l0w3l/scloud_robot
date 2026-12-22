@@ -14,6 +14,8 @@ use App\Telegram\Handlers\Inline\ChosenYoutubeLinkResultHandler;
 use App\Telegram\Handlers\Inline\SearchTracksHandler;
 use App\Telegram\Handlers\StartCommandHandler;
 use App\Telegram\Keyboards\Inline\Generic\Buttons\DownloadGenericFormatButton;
+use App\Telegram\Keyboards\Inline\Soundcloud\Playlist\Buttons\CancelSoundcloudPlaylistButton;
+use App\Telegram\Keyboards\Inline\Soundcloud\Playlist\Buttons\ConfirmSoundcloudPlaylistButton;
 use App\Telegram\Keyboards\Inline\Youtube\ChoseFormat\Buttons\ChooseYoutubeAudioButton;
 use App\Telegram\Keyboards\Inline\Youtube\ChoseFormat\Buttons\UploadChosenFormatButton;
 use App\Telegram\Middlewares\AuthMiddleware;
@@ -36,4 +38,6 @@ Telepath::group(['middleware' => [AuthMiddleware::class]], function () {
     Telepath::button(ChooseYoutubeAudioButton::class);
     Telepath::button(UploadChosenFormatButton::class);
     Telepath::button(DownloadGenericFormatButton::class);
+    Telepath::button(ConfirmSoundcloudPlaylistButton::class);
+    Telepath::button(CancelSoundcloudPlaylistButton::class);
 });

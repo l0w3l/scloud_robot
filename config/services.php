@@ -44,6 +44,7 @@ return [
         'storage_chat_id' => env('TELEPATH_STORAGE_CHAT_ID'),
         'request_timeout' => (int) env('TELEGRAM_REQUEST_TIMEOUT', 30),
         'upload_timeout' => (int) env('TELEGRAM_UPLOAD_TIMEOUT', 180),
+        'custom_emoji' => (bool) env('TELEGRAM_CUSTOM_EMOJI', true),
     ],
 
 ];

@@ -6,6 +6,7 @@ use App\Data\YtDlp\EventData;
 use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudTrack;
+use App\Services\Telegram\SoundcloudPlaylistPresenter;
 use App\Services\Telegram\TelegramServiceInterface;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -13,7 +14,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Lowel\Telepath\Facades\Extrasense;
-use Lowel\Telepath\Facades\SpiritBox;
 use Phptg\BotApi\FailResult;
 use Phptg\BotApi\Type\Update\Update;
 
@@ -40,48 +40,49 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
     {
         Extrasense::imaginate($this->context, function () {
             $this->applyUserLocale();
-            $prefix = __('telegram.soundcloud.playlist.progress', [
-                'title' => $this->playlistTitle,
-                'current' => $this->position,
-                'total' => $this->total,
-                'track' => $this->trackTitle,
-            ]);
-            $updateStatus = function (string $state) use ($prefix): void {
-                try {
-                    SpiritBox::editMessageText(
-                        text: $prefix.' · '.$state,
-                        chatId: $this->chatId,
-                        messageId: $this->statusMessageId,
-                    );
-                } catch (\Throwable $e) {
-                    Log::debug('SoundCloud playlist track status update failed', ['error' => $e->getMessage()]);
-                }
+
+            $presenter = app(SoundcloudPlaylistPresenter::class);
+            $updateStatus = function (string $state, ?int $percent = null, bool $finished = false) use ($presenter): void {
+                $presenter->edit(
+                    $this->chatId,
+                    $this->statusMessageId,
+                    fn (bool $custom) => $presenter->progress(
+                        $this->playlistTitle,
+                        $this->trackTitle,
+                        $this->position,
+                        $this->total,
+                        $state,
+                        $custom,
+                        $percent,
+                        $finished,
+                    ),
+                );
             };
 
             $lock = Cache::lock('soundcloud:'.sha1($this->trackUrl), 1050);
             if (! $lock->get()) {
-                $updateStatus(__('telegram.common.busy'));
+                $updateStatus('busy', finished: true);
 
                 return;
             }
 
             try {
                 $telegramService = app()->make(TelegramServiceInterface::class);
-                $updateStatus(__('telegram.soundcloud.playlist.track.metadata'));
+                $updateStatus('metadata');
 
                 try {
                     $metadata = $telegramService->collectSoundcloudMetadata($this->trackUrl);
                 } catch (ProtectedMediaException) {
-                    $updateStatus(__('telegram.soundcloud.playlist.track.protected'));
+                    $updateStatus('protected', finished: true);
 
                     return;
                 } catch (TooLargeFileForDownloadException) {
-                    $updateStatus(__('telegram.soundcloud.playlist.track.error_large'));
+                    $updateStatus('error_large', finished: true);
 
                     return;
                 } catch (\Throwable $e) {
                     report($e);
-                    $updateStatus(__('telegram.soundcloud.playlist.track.error'));
+                    $updateStatus('error', finished: true);
 
                     return;
                 }
@@ -89,14 +90,14 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
                 if (($trackInfo = SoundcloudTrack::whereSoundcloudId($metadata->soundcloud_id)->first()) && $trackInfo->file_id !== null) {
                     $sent = $trackInfo->send(reply: false);
                     if (! $sent instanceof FailResult) {
-                        $updateStatus(__('telegram.soundcloud.playlist.track.done'));
+                        $updateStatus('done', finished: true);
 
                         return;
                     }
                     $trackInfo->update(['file_id' => null]);
                 }
 
-                $updateStatus(__('telegram.soundcloud.playlist.track.download'));
+                $updateStatus('download', 0);
                 $lastProgressAt = 0.0;
                 $track = $telegramService->downloadSoundcloudTrack($this->trackUrl, $metadata, function (EventData $event) use (&$lastProgressAt, $updateStatus): void {
                     $now = microtime(true);
@@ -105,11 +106,12 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
                             return;
                         }
                         $lastProgressAt = $now;
-                        $updateStatus(__('telegram.soundcloud.playlist.track.download').($event->meta['percent_str'] ?? ''));
+                        $percent = $event->meta['percent'] ?? null;
+                        $updateStatus('download', is_numeric($percent) ? (int) round((float) $percent) : null);
                     } elseif ($event->service === 'ExtractAudio') {
-                        $updateStatus(__('telegram.soundcloud.playlist.track.extract'));
+                        $updateStatus('extract', 100);
                     } elseif ($event->service === 'Metadata') {
-                        $updateStatus(__('telegram.soundcloud.playlist.track.metadata_write'));
+                        $updateStatus('metadata_write', 100);
                     }
                 });
 
@@ -120,12 +122,12 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
                         'description' => $sent->description ?? null,
                     ]);
                 }
-                $updateStatus(__('telegram.soundcloud.playlist.track.done'));
+                $updateStatus('done', finished: true);
             } catch (ProtectedMediaException) {
-                $updateStatus(__('telegram.soundcloud.playlist.track.protected'));
+                $updateStatus('protected', finished: true);
             } catch (\Throwable $e) {
                 report($e);
-                $updateStatus(__('telegram.soundcloud.playlist.track.error'));
+                $updateStatus('error', finished: true);
             } finally {
                 $lock->release();
             }
