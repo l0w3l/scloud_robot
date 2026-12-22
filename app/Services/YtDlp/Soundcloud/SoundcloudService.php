@@ -102,11 +102,27 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         }
 
         $items = is_array($payload['tracks'] ?? null) ? $payload['tracks'] : [];
-        $tracks = [];
+        $originalById = [];
+        $orderedIds = [];
         foreach ($items as $item) {
-            if (! is_array($item)) {
+            if (! is_array($item) || ! is_numeric($item['id'] ?? null)) {
                 continue;
             }
+            $id = (int) $item['id'];
+            if ($id <= 0 || isset($originalById[$id])) {
+                continue;
+            }
+            $originalById[$id] = $item;
+            $orderedIds[] = $id;
+        }
+
+        $limit = max(1, (int) config('ytdlp.playlist_max_tracks', 50));
+        $scanIds = array_slice($orderedIds, 0, max($limit * 4, 200));
+        $detailedById = $this->fetchApiTracksByIds($scanIds, $baseUrl, $clientId, $deadline);
+
+        $tracks = [];
+        foreach ($scanIds as $id) {
+            $item = $detailedById[$id] ?? $originalById[$id];
             $track = $this->mapApiTrack($item);
             if ($track !== null && ! isset($tracks[$track->soundcloud_id])) {
                 $tracks[$track->soundcloud_id] = $track;
@@ -138,6 +154,55 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
             webpage_url: $webpageUrl,
             tracks: new DataCollection(SoundcloudTrackInfoData::class, array_values($tracks)),
         );
+    }
+
+    /**
+     * SoundCloud playlist resolve only returns full objects for the first few tracks
+     * and stubs for the rest, so fetch complete track metadata in batches of 50.
+     *
+     * @param  int[]  $ids
+     * @return array<int, array<string, mixed>>
+     */
+    private function fetchApiTracksByIds(array $ids, string $baseUrl, string &$clientId, float $deadline): array
+    {
+        $tracks = [];
+        foreach (array_chunk($ids, 50) as $chunk) {
+            if ($tracks !== [] && $deadline - microtime(true) < 0.3) {
+                break;
+            }
+
+            $fetch = fn (string $clientId) => $this->soundcloudHttp($this->remainingBudget($deadline))
+                ->acceptJson()
+                ->get($baseUrl.'/tracks', [
+                    'ids' => implode(',', $chunk),
+                    'client_id' => $clientId,
+                ]);
+
+            $response = $fetch($clientId);
+            if (in_array($response->status(), [401, 403], true)) {
+                Cache::forget(self::CLIENT_ID_CACHE_KEY);
+                $clientId = $this->resolveClientId(true);
+                $response = $fetch($clientId);
+            }
+
+            if (! $response->successful()) {
+                throw new BadFormatsException('SoundCloud playlist tracks request failed: HTTP '.$response->status());
+            }
+
+            $batch = $response->json();
+            if (! is_array($batch)) {
+                throw new BadFormatsException('SoundCloud playlist tracks returned an invalid payload');
+            }
+
+            foreach ($batch as $item) {
+                if (! is_array($item) || ! is_numeric($item['id'] ?? null)) {
+                    continue;
+                }
+                $tracks[(int) $item['id']] = $item;
+            }
+        }
+
+        return $tracks;
     }
 
     private function playlistViaYtDlp(string $url): SoundcloudPlaylistInfoData

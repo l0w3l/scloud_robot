@@ -20,14 +20,14 @@ use Phptg\BotApi\Type\Update\Update;
 
 uses(RefreshDatabase::class);
 
-function playlistApiTrack(int $id, string $title, bool $drm = false): array
+function playlistApiTrack(int $id, string $title, bool $drm = false, int $duration = 180000): array
 {
     return [
         'id' => $id,
         'title' => $title,
         'permalink_url' => "https://soundcloud.com/artist/track-{$id}",
-        'duration' => 180000,
-        'full_duration' => 180000,
+        'duration' => $duration,
+        'full_duration' => $duration,
         'streamable' => true,
         'policy' => $drm ? 'MONETIZE' : 'ALLOW',
         'user' => ['id' => 1, 'username' => 'Artist'],
@@ -53,16 +53,16 @@ it('resolves SoundCloud playlists through the API and filters unplayable tracks'
             'permalink_url' => 'https://soundcloud.com/artist/sets/test',
             'user' => ['id' => 1, 'username' => 'artist', 'full_name' => 'Artist Name'],
             'tracks' => [
-                playlistApiTrack(101, 'Playable Track'),
-                playlistApiTrack(102, 'DRM Track', true),
-                [
-                    'id' => 103,
-                    'title' => 'Short Track',
-                    'permalink_url' => 'https://soundcloud.com/artist/short',
-                    'duration' => 10000,
-                ],
-                playlistApiTrack(101, 'Duplicate Track'),
+                ['id' => 101],
+                ['id' => 102],
+                ['id' => 103],
+                ['id' => 101],
             ],
+        ]),
+        'api-v2.soundcloud.com/tracks*' => Http::response([
+            playlistApiTrack(102, 'DRM Track', true),
+            playlistApiTrack(101, 'Playable Track'),
+            playlistApiTrack(103, 'Short Track', false, 10000),
         ]),
     ]);
     Process::fake();
@@ -81,6 +81,13 @@ it('resolves SoundCloud playlists through the API and filters unplayable tracks'
 
         return str_contains($request->url(), 'api-v2.soundcloud.com/resolve')
             && ($params['url'] ?? null) === 'https://soundcloud.com/artist/sets/test'
+            && ($params['client_id'] ?? null) === str_repeat('a', 32);
+    });
+    Http::assertSent(function ($request) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $params);
+
+        return str_contains($request->url(), 'api-v2.soundcloud.com/tracks')
+            && ($params['ids'] ?? null) === '101,102,103'
             && ($params['client_id'] ?? null) === str_repeat('a', 32);
     });
 });
@@ -115,10 +122,15 @@ it('dispatches playlist track jobs with a shared status message and track limit'
             'permalink_url' => 'https://soundcloud.com/artist/sets/test',
             'user' => ['id' => 1, 'username' => 'artist', 'full_name' => 'Artist Name'],
             'tracks' => [
-                playlistApiTrack(201, 'First Track'),
-                playlistApiTrack(202, 'Second Track'),
-                playlistApiTrack(203, 'Third Track'),
+                ['id' => 201],
+                ['id' => 202],
+                ['id' => 203],
             ],
+        ]),
+        'api-v2.soundcloud.com/tracks*' => Http::response([
+            playlistApiTrack(201, 'First Track'),
+            playlistApiTrack(202, 'Second Track'),
+            playlistApiTrack(203, 'Third Track'),
         ]),
     ]);
     Process::fake();
