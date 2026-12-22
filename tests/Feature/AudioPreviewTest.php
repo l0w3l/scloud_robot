@@ -5,7 +5,9 @@ use App\Services\FFMpeg\FFMpegService;
 use App\Services\FFMpeg\FFMpegServiceInterface;
 use Illuminate\Http\Request;
 use Illuminate\Process\Exceptions\ProcessFailedException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 
 it('rejects invalid and foreign preview URLs without starting processes', function () {
@@ -34,12 +36,39 @@ it('serves cached previews with matching GET and HEAD headers and byte ranges', 
 });
 
 it('returns a retryable response when preview generation fails', function () {
+    config(['services.soundcloud.client_id' => str_repeat('a', 32)]);
+    $url = 'https://soundcloud.com/test/failing-preview-'.uniqid();
+    Cache::forget('stream:'.md5($url));
     $service = Mockery::mock(FFMpegServiceInterface::class);
     $service->shouldReceive('getFragmentPath')->once()->andThrow(new RuntimeException('source unavailable'));
     app()->instance(FFMpegServiceInterface::class, $service);
+    Http::fake(['*' => Http::response('unavailable', 503)]);
     Process::fake(['*' => Process::result(output: 'https://cdn.example.com/audio')]);
-    $route = '/soundcloud/stream/'.base64_encode('https://soundcloud.com/test/failing-preview').'.mp3';
+    $route = '/soundcloud/stream/'.base64_encode($url).'.mp3';
     $this->get($route)->assertStatus(503)->assertHeader('Retry-After', '5');
+});
+
+it('returns a terminal response for DRM protected previews', function () {
+    config(['services.soundcloud.client_id' => str_repeat('a', 32)]);
+    $url = 'https://soundcloud.com/test/drm-preview-'.uniqid();
+    Cache::forget('stream:'.md5($url));
+    Http::fake([
+        'api-v2.soundcloud.com/resolve*' => Http::response([
+            'streamable' => true,
+            'policy' => 'MONETIZE',
+            'media' => ['transcodings' => [[
+                'url' => 'https://api-v2.soundcloud.com/media/drm/stream/cbc-encrypted-hls',
+                'preset' => 'aac_160k',
+                'format' => ['protocol' => 'cbc-encrypted-hls'],
+            ]]],
+        ]),
+    ]);
+    Process::fake();
+
+    $response = $this->get('/soundcloud/stream/'.base64_encode($url).'.mp3');
+    $response->assertNotFound();
+    expect($response->headers->get('Cache-Control'))->toContain('no-store');
+    Process::assertNothingRan();
 });
 
 it('rejects forged Telegram webhook requests', function () {

@@ -286,6 +286,9 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         if (($item['streamable'] ?? true) === false || ($item['policy'] ?? null) === 'BLOCK') {
             return null;
         }
+        if (! $this->hasPlayableTranscoding($item)) {
+            return null;
+        }
 
         $user = is_array($item['user'] ?? null) ? $item['user'] : [];
         $title = trim((string) ($item['title'] ?? ''));
@@ -385,17 +388,165 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $this->assertTrackUrl($trackUrl);
 
         return Cache::remember('stream:'.md5($trackUrl), 3600, function () use ($trackUrl) {
-            $result = app(YtDlpClient::class)->run(
-                ['-g', '--', $trackUrl],
-                timeout: 20,
-            );
+            try {
+                return $this->streamUrlViaApi($trackUrl);
+            } catch (ProtectedMediaException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                Log::debug('SoundCloud API stream resolution failed, falling back to yt-dlp', [
+                    'url' => $trackUrl,
+                    'error' => $e->getMessage(),
+                ]);
 
-            if (! $result->successful()) {
-                throw new RuntimeException($result->errorOutput());
+                return $this->streamUrlViaYtDlp($trackUrl);
+            }
+        });
+    }
+
+    private function streamUrlViaApi(string $trackUrl): string
+    {
+        $deadline = microtime(true) + $this->requestBudget();
+        $baseUrl = rtrim((string) config('services.soundcloud.base_url', 'https://api-v2.soundcloud.com'), '/');
+        $clientId = $this->resolveClientId();
+
+        $fetchTrack = fn (string $clientId) => $this->soundcloudHttp($this->remainingBudget($deadline))
+            ->acceptJson()
+            ->get($baseUrl.'/resolve', [
+                'url' => $trackUrl,
+                'client_id' => $clientId,
+            ]);
+
+        $response = $fetchTrack($clientId);
+        if (in_array($response->status(), [401, 403], true)) {
+            Cache::forget(self::CLIENT_ID_CACHE_KEY);
+            $clientId = $this->resolveClientId(true);
+            $response = $fetchTrack($clientId);
+        }
+
+        if (! $response->successful()) {
+            throw new BadFormatsException('SoundCloud resolve failed: HTTP '.$response->status());
+        }
+
+        $track = $response->json();
+        if (! is_array($track)) {
+            throw new BadFormatsException('SoundCloud resolve returned an invalid payload');
+        }
+        if (($track['streamable'] ?? true) === false || ($track['policy'] ?? null) === 'BLOCK') {
+            throw new ProtectedMediaException('SoundCloud track is not streamable');
+        }
+
+        $transcodings = is_array($track['media']['transcodings'] ?? null) ? $track['media']['transcodings'] : [];
+        $transcoding = $this->selectPreviewTranscoding($transcodings);
+        if ($transcoding === null) {
+            $encryptedCount = count(array_filter(
+                $transcodings,
+                fn (mixed $item): bool => is_array($item) && str_contains(strtolower((string) ($item['format']['protocol'] ?? '')), 'encrypted'),
+            ));
+            if ($transcodings !== [] && $encryptedCount === count($transcodings)) {
+                throw new ProtectedMediaException('SoundCloud track uses DRM-protected stream');
             }
 
-            return trim($result->output());
-        });
+            throw new BadFormatsException('SoundCloud track has no playable transcoding');
+        }
+
+        $transcodingUrl = (string) ($transcoding['url'] ?? '');
+        $authorization = is_string($track['track_authorization'] ?? null) ? $track['track_authorization'] : '';
+
+        $fetchStream = fn (string $clientId) => $this->soundcloudHttp($this->remainingBudget($deadline))
+            ->acceptJson()
+            ->get($transcodingUrl, array_filter([
+                'client_id' => $clientId,
+                'track_authorization' => $authorization !== '' ? $authorization : null,
+            ], fn (mixed $value): bool => $value !== null));
+
+        $streamResponse = $fetchStream($clientId);
+        if (in_array($streamResponse->status(), [401, 403], true)) {
+            Cache::forget(self::CLIENT_ID_CACHE_KEY);
+            $clientId = $this->resolveClientId(true);
+            $streamResponse = $fetchStream($clientId);
+        }
+
+        if (! $streamResponse->successful()) {
+            throw new BadFormatsException('SoundCloud stream resolve failed: HTTP '.$streamResponse->status());
+        }
+
+        $streamUrl = $streamResponse->json('url');
+        if (! is_string($streamUrl) || ! str_starts_with($streamUrl, 'https://')) {
+            throw new BadFormatsException('SoundCloud stream URL is missing');
+        }
+
+        return $streamUrl;
+    }
+
+    private function streamUrlViaYtDlp(string $trackUrl): string
+    {
+        $result = app(YtDlpClient::class)->run(
+            ['-g', '--', $trackUrl],
+            timeout: 20,
+        );
+
+        if (! $result->successful()) {
+            throw new RuntimeException($result->errorOutput());
+        }
+
+        return trim($result->output());
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $item
+     */
+    private function hasPlayableTranscoding(array $item): bool
+    {
+        if (! isset($item['media']) || ! is_array($item['media']) || ! array_key_exists('transcodings', $item['media'])) {
+            return true;
+        }
+
+        $transcodings = is_array($item['media']['transcodings'] ?? null) ? $item['media']['transcodings'] : [];
+
+        return $this->selectPreviewTranscoding($transcodings) !== null;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $transcodings
+     * @return array<string, mixed>|null
+     */
+    private function selectPreviewTranscoding(array $transcodings): ?array
+    {
+        $usable = [];
+        foreach ($transcodings as $transcoding) {
+            if (! is_array($transcoding)) {
+                continue;
+            }
+            $url = $transcoding['url'] ?? null;
+            $protocol = strtolower(trim((string) ($transcoding['format']['protocol'] ?? '')));
+            if (! is_string($url) || $url === '' || $protocol === '' || str_contains($protocol, 'encrypted')) {
+                continue;
+            }
+            if (! in_array($protocol, ['progressive', 'hls'], true)) {
+                continue;
+            }
+            $usable[] = $transcoding;
+        }
+
+        if ($usable === []) {
+            return null;
+        }
+
+        $rank = function (array $transcoding): array {
+            $protocol = strtolower(trim((string) ($transcoding['format']['protocol'] ?? '')));
+            $preset = strtolower(trim((string) ($transcoding['preset'] ?? '')));
+            $presetRank = match ($preset) {
+                'mp3_128', 'aac_160k' => 0,
+                'aac_96k', 'mp3_64' => 1,
+                default => 2,
+            };
+
+            return [$protocol === 'progressive' ? 0 : 1, $presetRank, $preset];
+        };
+
+        usort($usable, fn (array $a, array $b): int => $rank($a) <=> $rank($b));
+
+        return $usable[0];
     }
 
     private function assertTrackUrl(string $url): void

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Services\FFMpeg\FFMpegService;
 use App\Services\FFMpeg\FFMpegServiceInterface;
 use App\Services\YtDlp\YtDlpServiceFactory;
@@ -36,6 +37,10 @@ class StreamController extends Controller
                 'Cache-Control' => 'public, max-age=3600',
                 'Access-Control-Allow-Origin' => '*',
             ]);
+        } catch (ProtectedMediaException $e) {
+            Log::notice('Audio preview skipped: protected track', ['url' => $url, 'error' => $e->getMessage()]);
+
+            return response('', 404)->header('Cache-Control', 'no-store');
         } catch (\Throwable $e) {
             Log::warning('Audio preview failed', ['url' => $url, 'error' => $e->getMessage()]);
 

@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Services\YtDlp\Soundcloud\SoundcloudService;
 use App\Services\YtDlp\Tiktok\TiktokService;
@@ -65,6 +66,138 @@ it('searches SoundCloud through API without spawning yt-dlp', function () {
             && ($params['q'] ?? null) === $query
             && ($params['client_id'] ?? null) === str_repeat('a', 32);
     });
+});
+
+it('skips SoundCloud search results that only expose DRM encrypted audio', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('a', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+    ]);
+    Http::fake([
+        'api-v2.soundcloud.com/search/tracks*' => Http::response(['collection' => [[
+            'id' => 11,
+            'title' => 'Playable Track',
+            'permalink_url' => 'https://soundcloud.com/artist/playable',
+            'duration' => 180000,
+            'streamable' => true,
+            'policy' => 'ALLOW',
+            'user' => ['id' => 1, 'username' => 'Artist'],
+            'media' => ['transcodings' => [[
+                'url' => 'https://api-v2.soundcloud.com/media/playable/stream/hls',
+                'preset' => 'aac_160k',
+                'format' => ['protocol' => 'hls'],
+            ]]],
+        ], [
+            'id' => 12,
+            'title' => 'DRM Track',
+            'permalink_url' => 'https://soundcloud.com/artist/drm',
+            'duration' => 180000,
+            'streamable' => true,
+            'policy' => 'MONETIZE',
+            'user' => ['id' => 2, 'username' => 'Label'],
+            'media' => ['transcodings' => [[
+                'url' => 'https://api-v2.soundcloud.com/media/drm/stream/cbc-encrypted-hls',
+                'preset' => 'aac_160k',
+                'format' => ['protocol' => 'cbc-encrypted-hls'],
+            ]]],
+        ], [
+            'id' => 13,
+            'title' => 'Short DRM Track',
+            'permalink_url' => 'https://soundcloud.com/artist/short',
+            'duration' => 10000,
+        ]]]),
+    ]);
+    Process::fake();
+
+    $tracks = (new SoundcloudService)->search('test', 0, 20);
+
+    expect($tracks)->toHaveCount(1)
+        ->and($tracks[0]->title)->toBe('Playable Track');
+    Process::assertNothingRan();
+});
+
+it('resolves SoundCloud preview streams through the API before falling back to yt-dlp', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('b', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+    ]);
+    $url = 'https://soundcloud.com/artist/api-stream-'.uniqid();
+    Cache::forget('stream:'.md5($url));
+    Http::fake([
+        'api-v2.soundcloud.com/resolve*' => Http::response([
+            'id' => 100,
+            'streamable' => true,
+            'policy' => 'MONETIZE',
+            'track_authorization' => 'auth-token',
+            'media' => ['transcodings' => [
+                [
+                    'url' => 'https://api-v2.soundcloud.com/media/a/stream/hls',
+                    'preset' => 'aac_160k',
+                    'format' => ['protocol' => 'hls'],
+                ],
+                [
+                    'url' => 'https://api-v2.soundcloud.com/media/b/stream/cbc-encrypted-hls',
+                    'preset' => 'aac_160k',
+                    'format' => ['protocol' => 'cbc-encrypted-hls'],
+                ],
+            ]],
+        ]),
+        'api-v2.soundcloud.com/media/a/stream/hls*' => Http::response([
+            'url' => 'https://playback.example.com/audio.m3u8?signature=ok',
+        ]),
+    ]);
+    Process::fake();
+
+    expect((new SoundcloudService)->streamUrl($url))->toBe('https://playback.example.com/audio.m3u8?signature=ok');
+    Process::assertNothingRan();
+    Http::assertSent(function ($request) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $params);
+
+        return str_contains($request->url(), '/media/a/stream/hls')
+            && ($params['client_id'] ?? null) === str_repeat('b', 32)
+            && ($params['track_authorization'] ?? null) === 'auth-token';
+    });
+});
+
+it('rejects DRM protected SoundCloud preview streams without spawning yt-dlp', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('c', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+    ]);
+    $url = 'https://soundcloud.com/artist/drm-stream-'.uniqid();
+    Cache::forget('stream:'.md5($url));
+    Http::fake([
+        'api-v2.soundcloud.com/resolve*' => Http::response([
+            'id' => 200,
+            'streamable' => true,
+            'policy' => 'MONETIZE',
+            'media' => ['transcodings' => [[
+                'url' => 'https://api-v2.soundcloud.com/media/drm/stream/cbc-encrypted-hls',
+                'preset' => 'aac_160k',
+                'format' => ['protocol' => 'cbc-encrypted-hls'],
+            ]]],
+        ]),
+    ]);
+    Process::fake();
+
+    expect(fn () => (new SoundcloudService)->streamUrl($url))
+        ->toThrow(ProtectedMediaException::class);
+    Process::assertNothingRan();
+});
+
+it('falls back to yt-dlp when SoundCloud preview stream resolution fails', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('d', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+    ]);
+    $url = 'https://soundcloud.com/artist/fallback-stream-'.uniqid();
+    Cache::forget('stream:'.md5($url));
+    Http::fake(['*' => Http::response('unavailable', 503)]);
+    Process::fake(['*' => Process::result(output: "https://cdn.example.com/audio.m3u8\n")]);
+
+    expect((new SoundcloudService)->streamUrl($url))->toBe('https://cdn.example.com/audio.m3u8');
+    Process::assertRan(fn ($process) => in_array('-g', $process->command, true)
+        && in_array($url, $process->command, true));
 });
 
 it('falls back to yt-dlp search with a literal query when the SoundCloud API fails', function () {
