@@ -6,7 +6,6 @@ use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Helpers\TelegramEmoji;
 use App\Services\Telegram\SoundcloudPlaylistPresenter;
 use App\Services\YtDlp\Soundcloud\SoundcloudService;
-use App\Telegram\Keyboards\Inline\Soundcloud\Playlist\SoundcloudPlaylistKeyboardFactory;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Auth;
@@ -126,12 +125,10 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
                 $token = bin2hex(random_bytes(12));
                 Cache::put('soundcloud:playlist:pending:'.$token, $payload, now()->addMinutes(30));
 
-                $keyboardFactory = app(SoundcloudPlaylistKeyboardFactory::class);
                 $presenter->edit(
                     $chatId,
                     $messageId,
-                    fn (bool $custom) => $presenter->confirmation($payload, $custom),
-                    fn (bool $custom) => $keyboardFactory->confirmation($token, $total, $custom),
+                    fn (bool $custom) => $presenter->confirmation($payload, $token, $custom),
                 );
             } finally {
                 $lock->release();

@@ -86,6 +86,10 @@ EOT
             ],
             'progress' => [
                 'title' => 'Playlist «:title»',
+                'tracks' => 'Tracks',
+                'pending' => 'Queued: :count',
+                'finished' => 'Done: :done of :total',
+                'skipped' => 'skipped :count',
             ],
             'track' => [
                 'metadata' => 'Collecting metadata',

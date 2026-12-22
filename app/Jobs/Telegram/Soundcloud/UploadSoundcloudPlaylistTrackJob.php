@@ -7,6 +7,7 @@ use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\SoundcloudTrack;
 use App\Services\Telegram\SoundcloudPlaylistPresenter;
+use App\Services\Telegram\SoundcloudPlaylistRunStore;
 use App\Services\Telegram\TelegramServiceInterface;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -34,6 +35,7 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
         public readonly int $total,
         public readonly int $chatId,
         public readonly int $statusMessageId,
+        public readonly string $token = '',
     ) {}
 
     public function handle(): void
@@ -42,20 +44,26 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
             $this->applyUserLocale();
 
             $presenter = app(SoundcloudPlaylistPresenter::class);
-            $updateStatus = function (string $state, ?int $percent = null, bool $finished = false) use ($presenter): void {
+            $store = app(SoundcloudPlaylistRunStore::class);
+            $runToken = $this->token !== '' ? $this->token : 'legacy:'.$this->chatId.':'.$this->statusMessageId;
+            $store->ensure(
+                $runToken,
+                $this->playlistTitle,
+                $this->total,
+                $this->position,
+                $this->trackTitle,
+                $this->trackUrl,
+            );
+
+            $updateStatus = function (string $state, ?int $percent = null, bool $finished = false) use ($presenter, $store, $runToken): void {
+                $run = $store->updateTrack($runToken, $this->position, $state, $percent, $finished);
+                if ($run === null) {
+                    return;
+                }
                 $presenter->edit(
                     $this->chatId,
                     $this->statusMessageId,
-                    fn (bool $custom) => $presenter->progress(
-                        $this->playlistTitle,
-                        $this->trackTitle,
-                        $this->position,
-                        $this->total,
-                        $state,
-                        $custom,
-                        $percent,
-                        $finished,
-                    ),
+                    fn (bool $custom) => $presenter->progress($run, $custom),
                 );
             };
 

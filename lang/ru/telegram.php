@@ -86,6 +86,10 @@ EOT,
             ],
             'progress' => [
                 'title' => 'Плейлист «:title»',
+                'tracks' => 'Треки',
+                'pending' => 'В очереди: :count',
+                'finished' => 'Готово: :done из :total',
+                'skipped' => 'пропущено :count',
             ],
             'track' => [
                 'metadata' => 'Собираю информацию',

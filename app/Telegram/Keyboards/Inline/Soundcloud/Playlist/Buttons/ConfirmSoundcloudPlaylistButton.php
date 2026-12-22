@@ -6,6 +6,7 @@ namespace App\Telegram\Keyboards\Inline\Soundcloud\Playlist\Buttons;
 
 use App\Jobs\Telegram\Soundcloud\UploadSoundcloudPlaylistTrackJob;
 use App\Services\Telegram\SoundcloudPlaylistPresenter;
+use App\Services\Telegram\SoundcloudPlaylistRunStore;
 use Illuminate\Support\Facades\Cache;
 use Lowel\Telepath\Core\Router\Keyboard\Buttons\Inline\AbstractCallbackButton;
 use Lowel\Telepath\Facades\Extrasense;
@@ -55,17 +56,25 @@ class ConfirmSoundcloudPlaylistButton extends AbstractCallbackButton
             $chatId = (int) ($payload['chat_id'] ?? 0);
             $messageId = (int) ($payload['message_id'] ?? 0);
             $title = (string) ($payload['title'] ?? '');
-            $total = (int) ($payload['total'] ?? 0);
-            $tracks = is_array($payload['tracks'] ?? null) ? $payload['tracks'] : [];
+            $tracks = is_array($payload['tracks'] ?? null) ? array_values($payload['tracks']) : [];
+
+            $store = app(SoundcloudPlaylistRunStore::class);
+            $run = $store->create($token, $title, $tracks);
+            $total = (int) $run['total'];
 
             $presenter = app(SoundcloudPlaylistPresenter::class);
             $update = Extrasense::update();
 
+            if ($chatId !== 0 && $messageId !== 0) {
+                $presenter->edit(
+                    $chatId,
+                    $messageId,
+                    fn (bool $custom) => $presenter->progress($run, $custom),
+                );
+            }
+
             $position = 0;
-            foreach ($tracks as $track) {
-                if (! is_array($track)) {
-                    continue;
-                }
+            foreach ($run['tracks'] as $track) {
                 $trackUrl = (string) ($track['url'] ?? '');
                 if ($trackUrl === '') {
                     continue;
@@ -77,18 +86,11 @@ class ConfirmSoundcloudPlaylistButton extends AbstractCallbackButton
                     trackTitle: (string) ($track['title'] ?? 'Track'),
                     playlistTitle: $title,
                     position: $position,
-                    total: $total > 0 ? $total : count($tracks),
+                    total: $total,
                     chatId: $chatId,
                     statusMessageId: $messageId,
+                    token: $token,
                 )->onQueue('downloads');
-            }
-
-            if ($chatId !== 0 && $messageId !== 0) {
-                $presenter->edit(
-                    $chatId,
-                    $messageId,
-                    fn (bool $custom) => $presenter->queued($title, $total, $custom),
-                );
             }
 
             SpiritBox::answerCallbackQuery(text: __('telegram.soundcloud.playlist.confirm.started_toast'));
