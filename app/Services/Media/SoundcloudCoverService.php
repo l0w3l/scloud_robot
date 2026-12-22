@@ -97,7 +97,9 @@ class SoundcloudCoverService
             file_put_contents($sourcePath, $body);
 
             foreach ([3, 6, 10] as $quality) {
-                @unlink($outputPath);
+                if (is_file($outputPath)) {
+                    unlink($outputPath);
+                }
                 $result = Process::timeout(10)->run([
                     'ffmpeg', '-nostdin', '-v', 'error', '-y',
                     '-i', $sourcePath,
@@ -123,9 +125,11 @@ class SoundcloudCoverService
 
             return null;
         } finally {
-            @unlink($sourcePath);
-            if (! $generated) {
-                @unlink($outputPath);
+            if (is_file($sourcePath)) {
+                unlink($sourcePath);
+            }
+            if (! $generated && is_file($outputPath)) {
+                unlink($outputPath);
             }
         }
     }
