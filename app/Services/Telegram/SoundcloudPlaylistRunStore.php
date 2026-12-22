@@ -14,7 +14,7 @@ class SoundcloudPlaylistRunStore
 
     /**
      * @param  array<int, mixed>  $tracks
-     * @return array{title: string, total: int, tracks: array<int, array<string, mixed>>}
+     * @return array<string, mixed>
      */
     public function create(string $token, string $title, array $tracks): array
     {
@@ -30,9 +30,13 @@ class SoundcloudPlaylistRunStore
             $items[] = [
                 'title' => (string) ($track['title'] ?? 'Track'),
                 'url' => $url,
+                'soundcloud_id' => is_numeric($track['soundcloud_id'] ?? null) ? (int) $track['soundcloud_id'] : 0,
+                'uploader' => is_string($track['uploader'] ?? null) ? $track['uploader'] : '',
+                'duration' => is_numeric($track['duration'] ?? null) ? (float) $track['duration'] : null,
                 'status' => 'pending',
                 'percent' => null,
                 'finished' => false,
+                'file_id' => null,
             ];
         }
 
@@ -47,6 +51,9 @@ class SoundcloudPlaylistRunStore
         return $run;
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
     public function get(string $token): ?array
     {
         $run = Cache::get(self::PREFIX.$token);
@@ -54,6 +61,9 @@ class SoundcloudPlaylistRunStore
         return is_array($run) ? $run : null;
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public function ensure(
         string $token,
         string $title,
@@ -61,6 +71,9 @@ class SoundcloudPlaylistRunStore
         int $position,
         string $trackTitle,
         string $trackUrl,
+        int $soundcloudId = 0,
+        string $uploader = '',
+        ?float $duration = null,
     ): array {
         $run = $this->get($token);
         $index = max(0, $position - 1);
@@ -72,6 +85,15 @@ class SoundcloudPlaylistRunStore
                 }
                 if (($run['tracks'][$index]['url'] ?? '') === '') {
                     $run['tracks'][$index]['url'] = $trackUrl;
+                }
+                if ((int) ($run['tracks'][$index]['soundcloud_id'] ?? 0) === 0 && $soundcloudId > 0) {
+                    $run['tracks'][$index]['soundcloud_id'] = $soundcloudId;
+                }
+                if (($run['tracks'][$index]['uploader'] ?? '') === '' && $uploader !== '') {
+                    $run['tracks'][$index]['uploader'] = $uploader;
+                }
+                if (($run['tracks'][$index]['duration'] ?? null) === null && $duration !== null) {
+                    $run['tracks'][$index]['duration'] = $duration;
                 }
                 $this->put($token, $run);
             }
@@ -85,14 +107,21 @@ class SoundcloudPlaylistRunStore
             $items[] = [
                 'title' => '',
                 'url' => '',
+                'soundcloud_id' => 0,
+                'uploader' => '',
+                'duration' => null,
                 'status' => 'pending',
                 'percent' => null,
                 'finished' => false,
+                'file_id' => null,
             ];
         }
         $index = min($total - 1, $index);
         $items[$index]['title'] = $trackTitle;
         $items[$index]['url'] = $trackUrl;
+        $items[$index]['soundcloud_id'] = $soundcloudId;
+        $items[$index]['uploader'] = $uploader;
+        $items[$index]['duration'] = $duration;
 
         $run = [
             'title' => $title,
@@ -104,6 +133,9 @@ class SoundcloudPlaylistRunStore
         return $run;
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
     public function updateTrack(
         string $token,
         int $position,
@@ -124,6 +156,51 @@ class SoundcloudPlaylistRunStore
         $run['tracks'][$index]['status'] = $state;
         $run['tracks'][$index]['percent'] = $percent;
         $run['tracks'][$index]['finished'] = $finished;
+        $this->put($token, $run);
+
+        return $run;
+    }
+
+    /**
+     * @param  array{file_id?: string|null, title?: string, uploader?: string, duration?: float|null}  $media
+     * @return array<string, mixed>|null
+     */
+    public function completeTrack(
+        string $token,
+        int $position,
+        string $state = 'done',
+        array $media = [],
+    ): ?array {
+        $run = $this->get($token);
+        if ($run === null) {
+            return null;
+        }
+
+        $index = max(0, $position - 1);
+        if (! isset($run['tracks'][$index]) || ! is_array($run['tracks'][$index])) {
+            return $run;
+        }
+
+        $track = $run['tracks'][$index];
+        $track['status'] = $state;
+        $track['percent'] = null;
+        $track['finished'] = true;
+
+        if (array_key_exists('file_id', $media)) {
+            $fileId = $media['file_id'];
+            $track['file_id'] = is_string($fileId) && $fileId !== '' ? $fileId : null;
+        }
+        if (is_string($media['title'] ?? null) && $media['title'] !== '') {
+            $track['title'] = $media['title'];
+        }
+        if (is_string($media['uploader'] ?? null)) {
+            $track['uploader'] = $media['uploader'];
+        }
+        if (is_numeric($media['duration'] ?? null)) {
+            $track['duration'] = (float) $media['duration'];
+        }
+
+        $run['tracks'][$index] = $track;
         $this->put($token, $run);
 
         return $run;

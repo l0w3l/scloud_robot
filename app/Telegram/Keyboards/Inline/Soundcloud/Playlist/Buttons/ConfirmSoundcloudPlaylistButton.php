@@ -90,6 +90,9 @@ class ConfirmSoundcloudPlaylistButton extends AbstractCallbackButton
                     chatId: $chatId,
                     statusMessageId: $messageId,
                     token: $token,
+                    soundcloudId: (int) ($track['soundcloud_id'] ?? 0),
+                    trackUploader: (string) ($track['uploader'] ?? ''),
+                    trackDuration: is_numeric($track['duration'] ?? null) ? (float) $track['duration'] : null,
                 )->onQueue('downloads');
             }
 

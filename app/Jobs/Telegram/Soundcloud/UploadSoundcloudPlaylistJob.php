@@ -88,6 +88,9 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
                     $normalized[] = [
                         'url' => $trackUrl,
                         'title' => Str::limit($track->title ?: ($track->track ?: 'Track'), 80),
+                        'soundcloud_id' => $track->soundcloud_id,
+                        'uploader' => (string) ($track->uploader ?? ''),
+                        'duration' => $track->duration,
                     ];
                 }
 

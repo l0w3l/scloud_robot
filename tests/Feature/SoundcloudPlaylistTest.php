@@ -1,6 +1,5 @@
 <?php
 
-use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Jobs\Telegram\Soundcloud\UploadSoundcloudPlaylistJob;
 use App\Jobs\Telegram\Soundcloud\UploadSoundcloudPlaylistTrackJob;
 use App\Models\SoundcloudTrack;
@@ -201,7 +200,9 @@ it('asks for confirmation with a bright button and stores the pending playlist',
         ->and($cached['message_id'])->toBe(55)
         ->and($cached['user_id'])->toBe(77)
         ->and($cached['tracks'])->toHaveCount(2)
-        ->and($cached['tracks'][0]['url'])->toBe('https://soundcloud.com/artist/track-201');
+        ->and($cached['tracks'][0]['url'])->toBe('https://soundcloud.com/artist/track-201')
+        ->and($cached['tracks'][0]['soundcloud_id'])->toBe(201)
+        ->and($cached['tracks'][0]['duration'])->toBe(180.0);
     Process::assertNothingRan();
 });
 
@@ -216,8 +217,8 @@ it('starts playlist downloads when the confirmation button is clicked', function
         'available' => 2,
         'total' => 2,
         'tracks' => [
-            ['url' => 'https://soundcloud.com/artist/track-201', 'title' => 'First Track'],
-            ['url' => 'https://soundcloud.com/artist/track-202', 'title' => 'Second Track'],
+            ['url' => 'https://soundcloud.com/artist/track-201', 'title' => 'First Track', 'soundcloud_id' => 201, 'uploader' => 'Artist', 'duration' => 180.0],
+            ['url' => 'https://soundcloud.com/artist/track-202', 'title' => 'Second Track', 'soundcloud_id' => 202, 'uploader' => 'Artist', 'duration' => 200.0],
         ],
         'chat_id' => 123,
         'message_id' => 55,
@@ -258,11 +259,15 @@ it('starts playlist downloads when the confirmation button is clicked', function
         && $job->chatId === 123
         && $job->statusMessageId === 55
         && $job->token === $token
+        && $job->soundcloudId === 201
+        && $job->trackUploader === 'Artist'
+        && $job->trackDuration === 180.0
         && $job->queue === 'downloads');
     Bus::assertDispatched(UploadSoundcloudPlaylistTrackJob::class, fn (UploadSoundcloudPlaylistTrackJob $job) => $job->trackUrl === 'https://soundcloud.com/artist/track-202'
         && $job->position === 2
         && $job->total === 2
-        && $job->token === $token);
+        && $job->token === $token
+        && $job->soundcloudId === 202);
 
     $run = Cache::get('soundcloud:playlist:run:'.$token);
     expect($run)->toBeArray()
@@ -330,7 +335,7 @@ it('cancels a pending playlist from the cancel button', function () {
 });
 
 it('renders loaded tracks as a checklist in the rich progress message', function () {
-    $html = app(SoundcloudPlaylistPresenter::class)->progress([
+    $message = app(SoundcloudPlaylistPresenter::class)->progress([
         'title' => 'Mix',
         'total' => 2,
         'tracks' => [
@@ -338,6 +343,7 @@ it('renders loaded tracks as a checklist in the rich progress message', function
             ['title' => 'Second <Track>', 'url' => 'https://soundcloud.com/a/c', 'status' => 'download', 'percent' => 50, 'finished' => false],
         ],
     ], true);
+    $html = $message->html ?? '';
 
     expect($html)->toContain('<input type="checkbox" checked>')
         ->and($html)->toContain('<a href="https://soundcloud.com/a/b">First Track</a>')
@@ -346,7 +352,38 @@ it('renders loaded tracks as a checklist in the rich progress message', function
         ->and($html)->toContain('Second &lt;Track&gt;')
         ->and($html)->toContain('50%')
         ->and($html)->toContain('<tg-emoji')
-        ->and($html)->not->toContain('tp-button-row');
+        ->and($html)->not->toContain('tp-button-row')
+        ->and($message->media)->toBeNull();
+});
+
+it('embeds downloaded tracks as audio blocks in the rich progress message', function () {
+    $message = app(SoundcloudPlaylistPresenter::class)->progress([
+        'title' => 'Mix',
+        'total' => 2,
+        'tracks' => [
+            [
+                'title' => 'First Track',
+                'url' => 'https://soundcloud.com/a/b',
+                'status' => 'done',
+                'percent' => null,
+                'finished' => true,
+                'file_id' => 'cached-file',
+                'uploader' => 'Artist',
+                'duration' => 180.4,
+            ],
+            ['title' => 'Second Track', 'url' => 'https://soundcloud.com/a/c', 'status' => 'protected', 'percent' => null, 'finished' => true],
+        ],
+    ], true);
+    $html = $message->html ?? '';
+
+    expect($html)->toContain('<figure><audio src="tg://audio?id=audio-1"></audio><figcaption><a href="https://soundcloud.com/a/b">First Track</a></figcaption></figure>')
+        ->and($html)->toContain('<input type="checkbox"> <a href="https://soundcloud.com/a/c">Second Track</a>')
+        ->and($message->media)->toHaveCount(1)
+        ->and($message->media[0]->id)->toBe('audio-1')
+        ->and($message->media[0]->media->media)->toBe('cached-file')
+        ->and($message->media[0]->media->title)->toBe('First Track')
+        ->and($message->media[0]->media->performer)->toBe('Artist')
+        ->and($message->media[0]->media->duration)->toBe(180);
 });
 
 it('reuses a cached SoundCloud track for a playlist without replying to the link', function () {
@@ -362,32 +399,18 @@ it('reuses a cached SoundCloud track for a playlist without replying to the link
         'page_url' => 'https://soundcloud.com/artist/track-301',
     ]);
     $service = Mockery::mock(TelegramServiceInterface::class);
-    $service->shouldReceive('collectSoundcloudMetadata')->once()->andReturn(SoundcloudTrackInfoData::from([
-        'id' => 301,
-        'uploader' => 'Artist',
-        'title' => 'Cached Track',
-        'webpage_url' => 'https://soundcloud.com/artist/track-301',
-        'page_url' => 'https://soundcloud.com/artist/track-301',
-    ]));
+    $service->shouldReceive('collectSoundcloudMetadata')->never();
     app()->instance(TelegramServiceInterface::class, $service);
     $runToken = 'cached-run';
     app(SoundcloudPlaylistRunStore::class)->create($runToken, 'Test Set', [
-        ['url' => 'https://soundcloud.com/artist/track-301', 'title' => 'Cached Track'],
-        ['url' => 'https://soundcloud.com/artist/track-302', 'title' => 'Second Track'],
+        ['url' => 'https://soundcloud.com/artist/track-301', 'title' => 'Cached Track', 'soundcloud_id' => 301],
+        ['url' => 'https://soundcloud.com/artist/track-302', 'title' => 'Second Track', 'soundcloud_id' => 302],
     ]);
 
     $posts = [];
     $transport = Mockery::mock(TransportInterface::class);
     $transport->shouldReceive('post')->zeroOrMoreTimes()->andReturnUsing(function ($endpoint, $body) use (&$posts) {
         $posts[] = [$endpoint, json_decode($body, true)];
-        if (str_ends_with($endpoint, '/sendAudio')) {
-            return new ApiResponse(200, json_encode(['ok' => true, 'result' => [
-                'message_id' => 66,
-                'date' => time(),
-                'chat' => ['id' => 123, 'type' => 'private'],
-                'audio' => ['file_id' => 'cached-file', 'file_unique_id' => 'unique', 'duration' => 180],
-            ]]));
-        }
 
         return new ApiResponse(200, '{"ok":true,"result":true}');
     });
@@ -414,24 +437,27 @@ it('reuses a cached SoundCloud track for a playlist without replying to the link
         chatId: 123,
         statusMessageId: 55,
         token: $runToken,
+        soundcloudId: 301,
     ))->handle();
 
-    $audioPost = collect($posts)->first(fn (array $post) => str_ends_with($post[0], '/sendAudio'));
-    expect($audioPost)->not->toBeNull()
-        ->and($audioPost[1]['audio'])->toBe('cached-file')
-        ->and($audioPost[1])->not->toHaveKey('reply_parameters')
+    expect(collect($posts)->contains(fn (array $post) => str_ends_with($post[0], '/sendAudio')))->toBeFalse()
         ->and($track->fresh()->file_id)->toBe('cached-file');
     $statusPost = collect($posts)->last(fn (array $post) => str_ends_with($post[0], '/editMessageText'));
     expect($statusPost)->not->toBeNull()
         ->and($statusPost[1]['rich_message']['html'])->toContain('▰▰▰▰▰▱▱▱▱▱')
         ->and($statusPost[1]['rich_message']['html'])->toContain('1/2')
         ->and($statusPost[1]['rich_message']['html'])->toContain('50%')
-        ->and($statusPost[1]['rich_message']['html'])->toContain('<input type="checkbox" checked>')
-        ->and($statusPost[1]['rich_message']['html'])->toContain('<a href="https://soundcloud.com/artist/track-301">Cached Track</a>')
-        ->and($statusPost[1]['rich_message']['html'])->toContain('<tg-emoji');
+        ->and($statusPost[1]['rich_message']['html'])->toContain('<figure><audio src="tg://audio?id=audio-1"></audio><figcaption><a href="https://soundcloud.com/artist/track-301">Cached Track</a></figcaption></figure>')
+        ->and($statusPost[1]['rich_message']['html'])->toContain('<tg-emoji')
+        ->and($statusPost[1]['rich_message']['media'][0]['id'])->toBe('audio-1')
+        ->and($statusPost[1]['rich_message']['media'][0]['media']['type'])->toBe('audio')
+        ->and($statusPost[1]['rich_message']['media'][0]['media']['media'])->toBe('cached-file')
+        ->and($statusPost[1]['rich_message']['media'][0]['media']['title'])->toBe('Cached Track')
+        ->and($statusPost[1]['rich_message']['media'][0]['media']['performer'])->toBe('Artist');
     $run = Cache::get('soundcloud:playlist:run:'.$runToken);
     expect($run['tracks'][0]['status'])->toBe('done')
         ->and($run['tracks'][0]['finished'])->toBeTrue()
+        ->and($run['tracks'][0]['file_id'])->toBe('cached-file')
         ->and($run['tracks'][1]['status'])->toBe('pending');
     Process::assertNothingRan();
 });

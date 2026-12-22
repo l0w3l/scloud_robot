@@ -12,7 +12,11 @@ use Illuminate\Support\Facades\Log;
 use Lowel\Telepath\Facades\Extrasense;
 use Lowel\Telepath\Facades\SpiritBox;
 use Phptg\BotApi\FailResult;
+use Phptg\BotApi\Method\UpdatingMessage\EditMessageText;
+use Phptg\BotApi\Transport\ApiResponse;
+use Phptg\BotApi\Type\InputMediaAudio;
 use Phptg\BotApi\Type\InputRichMessage;
+use Phptg\BotApi\Type\InputRichMessageMedia;
 use Phptg\BotApi\Type\Message;
 use Phptg\BotApi\Type\ReplyParameters;
 
@@ -47,35 +51,32 @@ class SoundcloudPlaylistPresenter
     }
 
     /**
-     * @param  callable(bool): string  $renderHtml
+     * @param  callable(bool): InputRichMessage  $render
      */
-    public function reply(callable $renderHtml): Message|FailResult
+    public function reply(callable $render): Message|FailResult
     {
         $custom = $this->customEmojiEnabled();
-        $result = $this->sendRich($renderHtml($custom));
+        $result = $this->sendRich($render($custom));
 
         if ($result instanceof FailResult && $this->isCustomEmojiError($result)) {
             $this->disableCustomEmoji($result);
-            $result = $this->sendRich($renderHtml(false));
+            $result = $this->sendRich($render(false));
         }
 
         return $result;
     }
 
     /**
-     * @param  callable(bool): string  $renderHtml
+     * @param  callable(bool): InputRichMessage  $render
      */
-    public function edit(int $chatId, int $messageId, callable $renderHtml): ?FailResult
+    public function edit(int $chatId, int $messageId, callable $render): ?FailResult
     {
         try {
             $custom = $this->customEmojiEnabled();
             $result = SpiritBox::editMessageText(
                 chatId: $chatId,
                 messageId: $messageId,
-                richMessage: new InputRichMessage(
-                    html: $renderHtml($custom),
-                    skipEntityDetection: true,
-                ),
+                richMessage: $render($custom),
             );
 
             if ($result instanceof FailResult && $this->isCustomEmojiError($result)) {
@@ -83,14 +84,11 @@ class SoundcloudPlaylistPresenter
                 $result = SpiritBox::editMessageText(
                     chatId: $chatId,
                     messageId: $messageId,
-                    richMessage: new InputRichMessage(
-                        html: $renderHtml(false),
-                        skipEntityDetection: true,
-                    ),
+                    richMessage: $render(false),
                 );
             }
 
-            if ($result instanceof FailResult && ! str_contains($result->description ?? '', 'message is not modified')) {
+            if ($result instanceof FailResult && ! $this->isNotModified($result)) {
                 Log::debug('SoundCloud playlist message update failed', [
                     'error' => $result->description ?? null,
                 ]);
@@ -100,22 +98,31 @@ class SoundcloudPlaylistPresenter
         } catch (\Throwable $e) {
             Log::debug('SoundCloud playlist message update failed', ['error' => $e->getMessage()]);
 
-            return null;
+            return new FailResult(
+                method: new EditMessageText(chatId: $chatId, messageId: $messageId),
+                response: new ApiResponse(0, ''),
+                description: $e->getMessage(),
+            );
         }
     }
 
-    public function notice(?string $customEmojiId, string $emoji, string $text, bool $custom, bool $bold = false): string
+    public function isNotModified(FailResult $result): bool
+    {
+        return str_contains($result->description ?? '', 'message is not modified');
+    }
+
+    public function notice(?string $customEmojiId, string $emoji, string $text, bool $custom, bool $bold = false): InputRichMessage
     {
         $prefix = TelegramEmoji::tag($customEmojiId, $emoji, $custom);
         $body = $bold ? '<b>'.e($text).'</b>' : e($text);
 
-        return '<p>'.$prefix.' '.$body.'</p>';
+        return $this->rich('<p>'.$prefix.' '.$body.'</p>');
     }
 
     /**
      * @param  array{title?: string, uploader?: string, available?: int, total?: int, tracks?: array<int, mixed>}  $payload
      */
-    public function confirmation(array $payload, string $token, bool $custom): string
+    public function confirmation(array $payload, string $token, bool $custom): InputRichMessage
     {
         $title = (string) ($payload['title'] ?? '');
         $uploader = (string) ($payload['uploader'] ?? '');
@@ -176,13 +183,13 @@ class SoundcloudPlaylistPresenter
             .'</tg-button>'
             .'</tg-button-row>';
 
-        return $html;
+        return $this->rich($html);
     }
 
     /**
-     * @param  array{title?: string, total?: int, tracks?: array<int, mixed>}  $run
+     * @param  array<string, mixed>  $run
      */
-    public function progress(array $run, bool $custom): string
+    public function progress(array $run, bool $custom): InputRichMessage
     {
         $title = (string) ($run['title'] ?? '');
         $tracks = is_array($run['tracks'] ?? null) ? array_values($run['tracks']) : [];
@@ -226,7 +233,7 @@ class SoundcloudPlaylistPresenter
         $html .= '<p><code>'.$this->bar($progress).'</code> <b>'.$labelIndex.'/'.$total.'</b> · '.$percentLabel.'%</p>';
         $html .= '<hr/>';
 
-        $completed = $this->completedTracksList($tracks, $custom);
+        [$completed, $media] = $this->completedTracks($tracks, $custom);
         if ($completed !== '') {
             $html .= $completed;
         }
@@ -256,37 +263,59 @@ class SoundcloudPlaylistPresenter
             $html .= '<footer>'.$footer.'</footer>';
         }
 
-        return $html;
+        return $this->rich($html, $media);
     }
 
-    private function sendRich(string $html): Message|FailResult
+    private function sendRich(InputRichMessage $richMessage): Message|FailResult
     {
         return SpiritBox::sendRichMessage(
-            richMessage: new InputRichMessage(
-                html: $html,
-                skipEntityDetection: true,
-            ),
+            richMessage: $richMessage,
             replyParameters: new ReplyParameters(Extrasense::message()->messageId),
         );
     }
 
     /**
      * @param  array<int, mixed>  $tracks
+     * @return array{0: string, 1: array<int, InputRichMessageMedia>}
      */
-    private function completedTracksList(array $tracks, bool $custom): string
+    private function completedTracks(array $tracks, bool $custom): array
     {
-        $items = [];
+        $audioItems = [];
+        $listItems = [];
+        $media = [];
+        $audioIndex = 0;
+
         foreach ($tracks as $item) {
             if (! is_array($item) || empty($item['finished'])) {
                 continue;
             }
-            $title = e((string) ($item['title'] ?? 'Track'));
+            $title = (string) ($item['title'] ?? 'Track');
             $url = (string) ($item['url'] ?? '');
-            $titleHtml = $url !== '' ? '<a href="'.e($url).'">'.$title.'</a>' : $title;
+            $titleHtml = $url !== '' ? '<a href="'.e($url).'">'.e($title).'</a>' : e($title);
             $status = (string) ($item['status'] ?? 'done');
+            $fileId = is_string($item['file_id'] ?? null) ? $item['file_id'] : '';
 
-            if ($status === 'done') {
-                $items[] = '<li><input type="checkbox" checked> '.$titleHtml.'</li>';
+            if ($status === 'done' && $fileId !== '') {
+                $audioIndex++;
+                $mediaId = 'audio-'.$audioIndex;
+                $duration = is_numeric($item['duration'] ?? null)
+                    ? max(1, (int) round((float) $item['duration']))
+                    : null;
+                $uploader = is_string($item['uploader'] ?? null) && $item['uploader'] !== ''
+                    ? $item['uploader']
+                    : null;
+                $media[] = new InputRichMessageMedia(
+                    id: $mediaId,
+                    media: new InputMediaAudio(
+                        media: $fileId,
+                        duration: $duration,
+                        performer: $uploader,
+                        title: $title !== '' ? $title : 'Track',
+                    ),
+                );
+                $audioItems[] = '<figure><audio src="tg://audio?id='.$mediaId.'"></audio><figcaption>'.$titleHtml.'</figcaption></figure>';
+            } elseif ($status === 'done') {
+                $listItems[] = '<li><input type="checkbox" checked> '.$titleHtml.'</li>';
             } else {
                 $label = match ($status) {
                     'protected' => __('telegram.soundcloud.playlist.track.protected'),
@@ -294,17 +323,36 @@ class SoundcloudPlaylistPresenter
                     'busy' => __('telegram.soundcloud.playlist.track.busy'),
                     default => __('telegram.soundcloud.playlist.track.error'),
                 };
-                $items[] = '<li><input type="checkbox"> '.$titleHtml.' <i>· '.e($label).'</i></li>';
+                $listItems[] = '<li><input type="checkbox"> '.$titleHtml.' <i>· '.e($label).'</i></li>';
             }
         }
 
-        if ($items === []) {
-            return '';
+        if ($audioItems === [] && $listItems === []) {
+            return ['', []];
         }
 
         $notes = TelegramEmoji::tag(TelegramEmoji::NOTES_ID, '🎶', $custom);
+        $html = '<h4>'.$notes.' '.e(__('telegram.soundcloud.playlist.progress.tracks')).'</h4>';
+        if ($audioItems !== []) {
+            $html .= implode('', $audioItems);
+        }
+        if ($listItems !== []) {
+            $html .= '<ul>'.implode('', $listItems).'</ul>';
+        }
 
-        return '<h4>'.$notes.' '.e(__('telegram.soundcloud.playlist.progress.tracks')).'</h4><ul>'.implode('', $items).'</ul>';
+        return [$html, $media];
+    }
+
+    /**
+     * @param  array<int, InputRichMessageMedia>  $media
+     */
+    private function rich(string $html, array $media = []): InputRichMessage
+    {
+        return new InputRichMessage(
+            html: $html,
+            skipEntityDetection: true,
+            media: $media === [] ? null : $media,
+        );
     }
 
     private function stateLine(string $state, int $percent, bool $custom): string

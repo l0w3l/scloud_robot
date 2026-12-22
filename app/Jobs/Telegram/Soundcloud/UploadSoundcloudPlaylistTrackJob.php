@@ -36,6 +36,9 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
         public readonly int $chatId,
         public readonly int $statusMessageId,
         public readonly string $token = '',
+        public readonly int $soundcloudId = 0,
+        public readonly string $trackUploader = '',
+        public readonly ?float $trackDuration = null,
     ) {}
 
     public function handle(): void
@@ -53,18 +56,75 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
                 $this->position,
                 $this->trackTitle,
                 $this->trackUrl,
+                $this->soundcloudId,
+                $this->trackUploader,
+                $this->trackDuration,
             );
 
-            $updateStatus = function (string $state, ?int $percent = null, bool $finished = false) use ($presenter, $store, $runToken): void {
-                $run = $store->updateTrack($runToken, $this->position, $state, $percent, $finished);
+            /**
+             * @param  array<string, mixed>|null  $run
+             */
+            $render = function (?array $run = null) use ($presenter, $store, $runToken): ?FailResult {
+                $run ??= $store->get($runToken);
                 if ($run === null) {
-                    return;
+                    return null;
                 }
-                $presenter->edit(
+
+                return $presenter->edit(
                     $this->chatId,
                     $this->statusMessageId,
                     fn (bool $custom) => $presenter->progress($run, $custom),
                 );
+            };
+
+            $updateStatus = function (string $state, ?int $percent = null, bool $finished = false) use ($store, $runToken, $render): void {
+                $run = $store->updateTrack($runToken, $this->position, $state, $percent, $finished);
+                if ($run === null) {
+                    return;
+                }
+                $render($run);
+            };
+
+            $completeWithAudio = function (SoundcloudTrack $track, bool $fromCache) use ($presenter, $store, $runToken, $render): bool {
+                $run = $store->completeTrack($runToken, $this->position, 'done', [
+                    'file_id' => $track->file_id,
+                    'title' => $track->title,
+                    'uploader' => $track->uploader,
+                    'duration' => $track->duration,
+                ]);
+                if ($run === null) {
+                    return true;
+                }
+
+                $result = $render($run);
+                if ($result === null || $presenter->isNotModified($result)) {
+                    return true;
+                }
+
+                Log::warning('SoundCloud playlist rich audio update failed, falling back', [
+                    'track_id' => $track->id,
+                    'description' => $result->description ?? null,
+                ]);
+
+                $runWithoutAudio = $store->completeTrack($runToken, $this->position, 'done', ['file_id' => null]);
+                if ($runWithoutAudio !== null) {
+                    $render($runWithoutAudio);
+                }
+
+                $sent = $track->send(reply: false);
+                if ($sent instanceof FailResult) {
+                    Log::warning('SoundCloud playlist track fallback send failed', [
+                        'track_id' => $track->id,
+                        'description' => $sent->description ?? null,
+                    ]);
+                    if ($fromCache) {
+                        $track->update(['file_id' => null]);
+
+                        return false;
+                    }
+                }
+
+                return true;
             };
 
             $lock = Cache::lock('soundcloud:'.sha1($this->trackUrl), 1050);
@@ -75,6 +135,11 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
             }
 
             try {
+                $cachedTrack = $this->findCachedTrack();
+                if ($cachedTrack !== null && $completeWithAudio($cachedTrack, true)) {
+                    return;
+                }
+
                 $telegramService = app()->make(TelegramServiceInterface::class);
                 $updateStatus('metadata');
 
@@ -96,10 +161,7 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
                 }
 
                 if (($trackInfo = SoundcloudTrack::whereSoundcloudId($metadata->soundcloud_id)->first()) && $trackInfo->file_id !== null) {
-                    $sent = $trackInfo->send(reply: false);
-                    if (! $sent instanceof FailResult) {
-                        $updateStatus('done', finished: true);
-
+                    if ($completeWithAudio($trackInfo, true)) {
                         return;
                     }
                     $trackInfo->update(['file_id' => null]);
@@ -123,14 +185,7 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
                     }
                 });
 
-                $sent = $track->send(reply: false);
-                if ($sent instanceof FailResult) {
-                    Log::warning('SoundCloud playlist track send failed', [
-                        'track_id' => $track->id,
-                        'description' => $sent->description ?? null,
-                    ]);
-                }
-                $updateStatus('done', finished: true);
+                $completeWithAudio($track, false);
             } catch (ProtectedMediaException) {
                 $updateStatus('protected', finished: true);
             } catch (\Throwable $e) {
@@ -140,6 +195,26 @@ class UploadSoundcloudPlaylistTrackJob implements ShouldQueue
                 $lock->release();
             }
         });
+    }
+
+    private function findCachedTrack(): ?SoundcloudTrack
+    {
+        if ($this->soundcloudId > 0) {
+            $track = SoundcloudTrack::query()
+                ->where('soundcloud_id', $this->soundcloudId)
+                ->whereNotNull('file_id')
+                ->with('thumbnails')
+                ->first();
+            if ($track !== null) {
+                return $track;
+            }
+        }
+
+        return SoundcloudTrack::query()
+            ->where('page_url', $this->trackUrl)
+            ->whereNotNull('file_id')
+            ->with('thumbnails')
+            ->first();
     }
 
     private function applyUserLocale(): void
