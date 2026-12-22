@@ -254,15 +254,15 @@ class SoundcloudTrack extends Model
         return app(SoundcloudCoverService::class)->bestUrl($thumbnails);
     }
 
-    public function send(): Message|FailResult
+    public function send(bool $reply = true): Message|FailResult
     {
         $coverUrl = $this->coverUrl();
-        $context = Extrasense::message();
+        $context = $reply ? Extrasense::message() : null;
 
         return SpiritBox::sendAudio(
             $this->file_id,
             caption: '@'.Extrasense::profile()->username,
-            replyParameters: new ReplyParameters($context->messageId, $context->chat->id),
+            replyParameters: $context !== null ? new ReplyParameters($context->messageId, $context->chat->id) : null,
             replyMarkup: (new TrackInlineKeyboardFactory)->make([
                 'song_url' => $this->page_url,
                 'cover_url' => $coverUrl ?: $this->page_url,

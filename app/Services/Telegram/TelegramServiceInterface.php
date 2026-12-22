@@ -23,6 +23,8 @@ interface TelegramServiceInterface extends ServiceInterface
 
     public function resolveSoundcloudLink(string $rawText): null|string|SoundcloudTrack;
 
+    public function resolveSoundcloudPlaylistLink(string $rawText): ?string;
+
     /**
      * @throws ProtectedMediaException
      * @throws TooLargeFileForDownloadException

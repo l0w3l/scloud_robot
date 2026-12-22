@@ -455,38 +455,46 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
         return $codec !== '' && $codec !== 'none';
     }
 
+    public function resolveSoundcloudPlaylistLink(string $rawText): ?string
+    {
+        $playlistUrl = $this->extractSoundcloudPlaylistUrl($rawText);
+        if ($playlistUrl !== null) {
+            return $playlistUrl;
+        }
+
+        $shortUrl = $this->extractSoundcloudShortUrl($rawText);
+        if ($shortUrl === null || SoundcloudTrack::whereShortUrl($shortUrl)->exists()) {
+            return null;
+        }
+
+        $directLink = $this->resolveSoundcloudShortLink($shortUrl);
+
+        return $directLink !== null ? $this->extractSoundcloudPlaylistUrl($directLink) : null;
+    }
+
     public function resolveSoundcloudLink(string $rawText): null|string|SoundcloudTrack
     {
-        // short link
-        $shortUrl = Str::of($rawText)->match('/https:\/\/on\.soundcloud\.com\/[A-Za-z0-9_-]+/')->value();
+        $shortUrl = $this->extractSoundcloudShortUrl($rawText);
+        $trackUrl = '';
 
-        if (! empty($shortUrl)) {
+        if ($shortUrl !== null) {
             if ($existedTrack = SoundcloudTrack::whereShortUrl($shortUrl)->first()) {
                 return $existedTrack;
-            } else {
-                try {
-                    $response = Http::withOptions([
-                        'allow_redirects' => false,
-                    ])->connectTimeout(1)->timeout(app(InlineRequestContext::class)->sourceTimeout(10))->get($shortUrl);
-                } catch (\Throwable $e) {
-                    Log::debug('SoundCloud short link resolution failed', ['error' => $e->getMessage()]);
+            }
 
-                    return null;
-                }
+            $directLink = $this->resolveSoundcloudShortLink($shortUrl);
+            if ($directLink === null) {
+                return null;
+            }
 
-                $directLink = (string) $response->header('Location');
-                $trackUrl = Str::of($directLink)
-                    ->match('/https:\/\/soundcloud\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?=\/?(?:[?#\s]|$))/')
-                    ->value();
+            $trackUrl = $this->extractSoundcloudTrackUrl($directLink) ?? '';
+            if ($trackUrl !== '' && ($existedTrack = SoundcloudTrack::wherePageUrl($trackUrl)->first())) {
+                $existedTrack->update(['short_url' => $shortUrl]);
 
-                if ($trackUrl !== '' && ($existedTrack = SoundcloudTrack::wherePageUrl($trackUrl)->first())) {
-                    $existedTrack->update(['short_url' => $shortUrl]);
-
-                    return $existedTrack;
-                }
+                return $existedTrack;
             }
         } else {
-            $trackUrl = Str::of($rawText)->match('/https:\/\/soundcloud\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?=\/?(?:[?#\s]|$))/')->value();
+            $trackUrl = $this->extractSoundcloudTrackUrl($rawText) ?? '';
 
             if ($trackUrl !== '' && ($existedTrack = SoundcloudTrack::wherePageUrl($trackUrl)->first())) {
                 return $existedTrack;
@@ -497,6 +505,55 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
         }
 
         return null;
+    }
+
+    private function extractSoundcloudTrackUrl(string $text): ?string
+    {
+        return preg_match('~https://soundcloud\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(?=\/?(?:[?#\s]|$))~', $text, $match) === 1
+            ? $match[0]
+            : null;
+    }
+
+    private function extractSoundcloudPlaylistUrl(string $text): ?string
+    {
+        return preg_match('~https://soundcloud\.com/[A-Za-z0-9_-]+/sets/[A-Za-z0-9_-]+(?=\/?(?:[?#\s]|$))~', $text, $match) === 1
+            ? $match[0]
+            : null;
+    }
+
+    private function extractSoundcloudShortUrl(string $text): ?string
+    {
+        return preg_match('~https://on\.soundcloud\.com/[A-Za-z0-9_-]+~', $text, $match) === 1
+            ? $match[0]
+            : null;
+    }
+
+    private function resolveSoundcloudShortLink(string $shortUrl): ?string
+    {
+        $cacheKey = 'soundcloud:short:'.sha1($shortUrl);
+        $cached = Cache::get($cacheKey);
+        if (is_string($cached) && $cached !== '') {
+            return $cached;
+        }
+
+        try {
+            $response = Http::withOptions([
+                'allow_redirects' => false,
+            ])->connectTimeout(1)->timeout(app(InlineRequestContext::class)->sourceTimeout(10))->get($shortUrl);
+        } catch (\Throwable $e) {
+            Log::debug('SoundCloud short link resolution failed', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        $destination = trim((string) $response->header('Location'));
+        if ($destination === '') {
+            return null;
+        }
+
+        Cache::put($cacheKey, $destination, now()->addMinutes(5));
+
+        return $destination;
     }
 
     /**

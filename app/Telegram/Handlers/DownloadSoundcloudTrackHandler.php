@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Telegram\Handlers;
 
 use App\Jobs\Telegram\Generic\PrepareGenericMediaJob;
+use App\Jobs\Telegram\Soundcloud\UploadSoundcloudPlaylistJob;
 use App\Jobs\Telegram\Soundcloud\UploadTrackJob;
 use App\Models\SoundcloudTrack;
 use App\Services\Media\MediaUrlValidator;
@@ -17,6 +18,13 @@ class DownloadSoundcloudTrackHandler
     public function __invoke(TelegramServiceInterface $telegramService): void
     {
         $message = Extrasense::message();
+
+        $playlistUrl = $telegramService->resolveSoundcloudPlaylistLink($message->text ?? '');
+        if ($playlistUrl !== null) {
+            UploadSoundcloudPlaylistJob::dispatch(Extrasense::update(), $playlistUrl)->onQueue('downloads');
+
+            return;
+        }
 
         $existedTrack = $telegramService->resolveSoundcloudLink($message->text ?? '');
 

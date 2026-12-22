@@ -29,7 +29,7 @@ You can also send YouTube, TikTok, Instagram, X (Twitter) and other yt-dlp-suppo
 What I can do:
 
 🔗 Download by link
-Send me a track link in private messages and I’ll download it for you.
+Send me a SoundCloud track or playlist link in private messages and I’ll download it for you.
 
 🔎 Inline search & download
 Type in any chat:
@@ -59,6 +59,24 @@ EOT
                 'error' => 'Download failed',
                 'download' => 'Downloading...',
                 'extract' => 'Extracting...',
+            ],
+        ],
+        'playlist' => [
+            'metadata' => 'Preparing playlist...',
+            'error' => 'Could not fetch the playlist. Check the link and try again later.',
+            'empty' => 'There are no playable tracks in this playlist.',
+            'started' => 'Playlist «:title» — tracks: :count. Starting download...',
+            'limited' => 'Playlist «:title» — :available available, downloading the first :count (limit).',
+            'progress' => 'Playlist «:title» · :current/:total — :track',
+            'track' => [
+                'metadata' => 'Collecting metadata...',
+                'download' => 'Downloading...',
+                'extract' => 'Extracting...',
+                'metadata_write' => 'Metadata...',
+                'done' => 'Done',
+                'error' => 'Error',
+                'error_large' => 'File too large',
+                'protected' => 'DRM — skipped',
             ],
         ],
     ],

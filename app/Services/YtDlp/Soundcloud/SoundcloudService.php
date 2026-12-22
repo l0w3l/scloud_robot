@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\YtDlp\Soundcloud;
 
+use App\Data\YtDlp\Soundcloud\SoundcloudPlaylistInfoData;
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
 use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Lowel\LaravelServiceMaker\Services\AbstractService;
 use RuntimeException;
+use Spatie\LaravelData\DataCollection;
 
 /**
  * @implements YtDlpServiceInterface<SoundcloudTrackInfoData>
@@ -55,6 +57,154 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         }
 
         return SoundcloudTrackInfoData::from($processResult->output());
+    }
+
+    public function getPlaylistInfo(string $url): SoundcloudPlaylistInfoData
+    {
+        $this->assertPlaylistUrl($url);
+
+        try {
+            return $this->playlistViaApi($url);
+        } catch (\Throwable $e) {
+            Log::warning('SoundCloud API playlist resolution failed, falling back to yt-dlp', ['error' => $e->getMessage()]);
+
+            return $this->playlistViaYtDlp($url);
+        }
+    }
+
+    private function playlistViaApi(string $url): SoundcloudPlaylistInfoData
+    {
+        $deadline = microtime(true) + $this->requestBudget();
+        $baseUrl = rtrim((string) config('services.soundcloud.base_url', 'https://api-v2.soundcloud.com'), '/');
+        $clientId = $this->resolveClientId();
+
+        $fetch = fn (string $clientId) => $this->soundcloudHttp($this->remainingBudget($deadline))
+            ->acceptJson()
+            ->get($baseUrl.'/resolve', [
+                'url' => $url,
+                'client_id' => $clientId,
+            ]);
+
+        $response = $fetch($clientId);
+        if (in_array($response->status(), [401, 403], true)) {
+            Cache::forget(self::CLIENT_ID_CACHE_KEY);
+            $clientId = $this->resolveClientId(true);
+            $response = $fetch($clientId);
+        }
+
+        if (! $response->successful()) {
+            throw new BadFormatsException('SoundCloud playlist resolve failed: HTTP '.$response->status());
+        }
+
+        $payload = $response->json();
+        if (! is_array($payload)) {
+            throw new BadFormatsException('SoundCloud playlist resolve returned an invalid payload');
+        }
+
+        $items = is_array($payload['tracks'] ?? null) ? $payload['tracks'] : [];
+        $tracks = [];
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $track = $this->mapApiTrack($item);
+            if ($track !== null && ! isset($tracks[$track->soundcloud_id])) {
+                $tracks[$track->soundcloud_id] = $track;
+            }
+        }
+
+        $user = is_array($payload['user'] ?? null) ? $payload['user'] : [];
+        $uploader = trim((string) ($user['full_name'] ?? ''));
+        if ($uploader === '') {
+            $uploader = trim((string) ($user['username'] ?? ''));
+        }
+        if ($uploader === '') {
+            $uploader = 'Unknown';
+        }
+
+        $title = trim((string) ($payload['title'] ?? ''));
+        if ($title === '') {
+            $title = 'SoundCloud playlist';
+        }
+
+        $webpageUrl = trim((string) ($payload['permalink_url'] ?? ''));
+        if ($webpageUrl === '') {
+            $webpageUrl = $url;
+        }
+
+        return new SoundcloudPlaylistInfoData(
+            title: $title,
+            uploader: $uploader,
+            webpage_url: $webpageUrl,
+            tracks: new DataCollection(SoundcloudTrackInfoData::class, array_values($tracks)),
+        );
+    }
+
+    private function playlistViaYtDlp(string $url): SoundcloudPlaylistInfoData
+    {
+        $processResult = app(YtDlpClient::class)->run(
+            [
+                '-J',
+                '--flat-playlist',
+                '--match-filter',
+                'duration > 31 & availability != premium_only',
+                '--no-warnings',
+                '--',
+                $url,
+            ],
+            timeout: (int) config('ytdlp.metadata_timeout', 90),
+            inlineAware: true,
+        );
+
+        if ($processResult->failed()) {
+            $error = $processResult->errorOutput();
+            if (str_contains(strtolower($error), 'drm protected')) {
+                throw new ProtectedMediaException($error);
+            }
+            throw new BadFormatsException($error);
+        }
+
+        $payload = json_decode($processResult->output(), true);
+        if (! is_array($payload)) {
+            throw new BadFormatsException('SoundCloud playlist returned an invalid payload');
+        }
+
+        $tracks = [];
+        foreach (is_array($payload['entries'] ?? null) ? $payload['entries'] : [] as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            try {
+                $track = SoundcloudTrackInfoData::from($entry);
+            } catch (\Throwable) {
+                continue;
+            }
+            if ($track->soundcloud_id <= 0 || $this->isTrackBlocked($track->soundcloud_id)) {
+                continue;
+            }
+            if ($track->webpage_url === '' || ! str_starts_with($track->webpage_url, 'https://soundcloud.com/')) {
+                continue;
+            }
+            if (! isset($tracks[$track->soundcloud_id])) {
+                $tracks[$track->soundcloud_id] = $track;
+            }
+        }
+
+        $title = trim((string) ($payload['title'] ?? ''));
+        if ($title === '') {
+            $title = 'SoundCloud playlist';
+        }
+        $uploader = trim((string) ($payload['uploader'] ?? ''));
+        if ($uploader === '') {
+            $uploader = 'Unknown';
+        }
+
+        return new SoundcloudPlaylistInfoData(
+            title: $title,
+            uploader: $uploader,
+            webpage_url: $url,
+            tracks: new DataCollection(SoundcloudTrackInfoData::class, array_values($tracks)),
+        );
     }
 
     public function download(string $url, ?callable $callback = null, ?string $format = null): string
@@ -732,6 +882,13 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
     {
         if (! preg_match('~^https://soundcloud\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(?:[?#].*)?$~D', $url)) {
             throw new BadFormatsException('Invalid SoundCloud track URL');
+        }
+    }
+
+    private function assertPlaylistUrl(string $url): void
+    {
+        if (! preg_match('~^https://soundcloud\.com/[A-Za-z0-9_-]+/sets/[A-Za-z0-9_-]+(?:[?#].*)?$~D', $url)) {
+            throw new BadFormatsException('Invalid SoundCloud playlist URL');
         }
     }
 }

@@ -7,6 +7,7 @@ use App\Exceptions\TooLargeFileForDownloadException;
 use App\Jobs\Telegram\Generic\DownloadGenericInlineJob;
 use App\Jobs\Telegram\Generic\DownloadGenericMediaJob;
 use App\Jobs\Telegram\Generic\PrepareGenericMediaJob;
+use App\Jobs\Telegram\Soundcloud\UploadSoundcloudPlaylistJob;
 use App\Jobs\Telegram\Youtube\PullMetadataJob;
 use App\Models\GenericMedia;
 use App\Models\GenericMediaFormat;
@@ -517,12 +518,12 @@ it('resolves YouTube live and trailing slash links and falls back to generic for
             return $next($request);
         }
     });
-    Bus::fake();
     foreach ([
         ['message' => 'https://www.youtube.com/playlist?list=PL123', 'job' => PrepareGenericMediaJob::class],
-        ['message' => 'https://soundcloud.com/artist/sets/name', 'job' => PrepareGenericMediaJob::class],
+        ['message' => 'https://soundcloud.com/artist/sets/name', 'job' => UploadSoundcloudPlaylistJob::class],
         ['message' => 'https://www.youtube.com/live/dQw4w9WgXcQ', 'job' => PullMetadataJob::class],
     ] as $index => $case) {
+        Bus::fake();
         $update = Update::fromJson(json_encode([
             'update_id' => 400 + $index,
             'message' => [
