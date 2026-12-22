@@ -183,6 +183,45 @@ it('rejects DRM protected SoundCloud preview streams without spawning yt-dlp', f
     expect(fn () => (new SoundcloudService)->streamUrl($url))
         ->toThrow(ProtectedMediaException::class);
     Process::assertNothingRan();
+    expect((new SoundcloudService)->isTrackBlocked(200))->toBeTrue();
+});
+
+it('remembers DRM tracks and filters them from fallback search results', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('f', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+    ]);
+    $drmUrl = 'https://soundcloud.com/artist/remembered-drm-'.uniqid();
+    Cache::forget('stream:'.md5($drmUrl));
+    Http::fake([
+        'api-v2.soundcloud.com/resolve*' => Http::response([
+            'id' => 311099101,
+            'streamable' => true,
+            'policy' => 'MONETIZE',
+            'media' => ['transcodings' => [[
+                'url' => 'https://api-v2.soundcloud.com/media/drm/stream/cbc-encrypted-hls',
+                'preset' => 'aac_160k',
+                'format' => ['protocol' => 'cbc-encrypted-hls'],
+            ]]],
+        ]),
+    ]);
+    Process::fake();
+
+    expect(fn () => (new SoundcloudService)->streamUrl($drmUrl))
+        ->toThrow(ProtectedMediaException::class);
+    expect((new SoundcloudService)->isTrackBlocked(311099101))->toBeTrue();
+
+    Http::fake(['*' => Http::response('unavailable', 503)]);
+    Process::fake(['*' => Process::result(output: json_encode(['entries' => [
+        ['id' => 311099101, 'title' => 'DRM track', 'webpage_url' => $drmUrl],
+        ['id' => 555, 'title' => 'Playable track', 'webpage_url' => 'https://soundcloud.com/artist/playable'],
+    ]]))]);
+
+    $tracks = (new SoundcloudService)->search('query', 0, 20);
+
+    expect($tracks)->toHaveCount(1)
+        ->and($tracks[0]->soundcloud_id)->toBe(555)
+        ->and($tracks[0]->title)->toBe('Playable track');
 });
 
 it('falls back to yt-dlp when SoundCloud preview stream resolution fails', function () {

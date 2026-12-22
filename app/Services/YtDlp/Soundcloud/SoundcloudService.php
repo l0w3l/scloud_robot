@@ -29,6 +29,10 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
 {
     private const CLIENT_ID_CACHE_KEY = 'soundcloud:api-client-id';
 
+    private const BLOCKED_TRACKS_CACHE_KEY = 'soundcloud:drm-blocked';
+
+    private const BLOCKED_TRACKS_LIMIT = 5000;
+
     public function __construct() {}
 
     public function getInfo(string $url)
@@ -41,10 +45,13 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         );
 
         if ($processResult->failed()) {
-            if (str_contains(strtolower($processResult->errorOutput()), 'drm protected')) {
-                throw new ProtectedMediaException($processResult->errorOutput());
+            $error = $processResult->errorOutput();
+            if (str_contains(strtolower($error), 'drm protected')) {
+                $this->markBlockedFromError($error);
+
+                throw new ProtectedMediaException($error);
             }
-            throw new BadFormatsException($processResult->errorOutput());
+            throw new BadFormatsException($error);
         }
 
         return SoundcloudTrackInfoData::from($processResult->output());
@@ -97,7 +104,10 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         );
 
         if ($result->failed() && str_contains(strtolower($result->errorOutput()), 'drm protected')) {
-            throw new ProtectedMediaException($result->errorOutput());
+            $error = $result->errorOutput();
+            $this->markBlockedFromError($error);
+
+            throw new ProtectedMediaException($error);
         }
         $result->throw();
 
@@ -213,7 +223,10 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
 
         foreach (json_decode($processResult->output(), true)['entries'] ?? [] as $metadata) {
             if (is_array($metadata)) {
-                $metadataCollection[] = SoundcloudTrackInfoData::from($metadata);
+                $track = SoundcloudTrackInfoData::from($metadata);
+                if (! $this->isTrackBlocked($track->soundcloud_id)) {
+                    $metadataCollection[] = $track;
+                }
             }
         }
 
@@ -277,6 +290,9 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         if (! is_numeric($id)) {
             return null;
         }
+        if ($this->isTrackBlocked((int) $id)) {
+            return null;
+        }
 
         $durationMs = $item['full_duration'] ?? $item['duration'] ?? null;
         $durationMs = is_numeric($durationMs) ? (float) $durationMs : null;
@@ -287,6 +303,11 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
             return null;
         }
         if (! $this->hasPlayableTranscoding($item)) {
+            $transcodings = is_array($item['media']['transcodings'] ?? null) ? $item['media']['transcodings'] : [];
+            if ($this->isEncryptedOnlyTranscodings($transcodings)) {
+                $this->markTrackBlocked($id);
+            }
+
             return null;
         }
 
@@ -383,6 +404,17 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         return max(0.3, $deadline - microtime(true));
     }
 
+    public function isTrackBlocked(int $soundcloudId): bool
+    {
+        if ($soundcloudId <= 0) {
+            return false;
+        }
+
+        $blocked = Cache::get(self::BLOCKED_TRACKS_CACHE_KEY, []);
+
+        return is_array($blocked) && array_key_exists($soundcloudId, $blocked);
+    }
+
     public function streamUrl(string $trackUrl): string
     {
         $this->assertTrackUrl($trackUrl);
@@ -431,18 +463,21 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         if (! is_array($track)) {
             throw new BadFormatsException('SoundCloud resolve returned an invalid payload');
         }
+        if (is_numeric($track['id'] ?? null) && $this->isTrackBlocked((int) $track['id'])) {
+            throw new ProtectedMediaException('SoundCloud track is DRM protected');
+        }
         if (($track['streamable'] ?? true) === false || ($track['policy'] ?? null) === 'BLOCK') {
+            $this->markTrackBlocked($track['id'] ?? null);
+
             throw new ProtectedMediaException('SoundCloud track is not streamable');
         }
 
         $transcodings = is_array($track['media']['transcodings'] ?? null) ? $track['media']['transcodings'] : [];
         $transcoding = $this->selectPreviewTranscoding($transcodings);
         if ($transcoding === null) {
-            $encryptedCount = count(array_filter(
-                $transcodings,
-                fn (mixed $item): bool => is_array($item) && str_contains(strtolower((string) ($item['format']['protocol'] ?? '')), 'encrypted'),
-            ));
-            if ($transcodings !== [] && $encryptedCount === count($transcodings)) {
+            if ($this->isEncryptedOnlyTranscodings($transcodings)) {
+                $this->markTrackBlocked($track['id'] ?? null);
+
                 throw new ProtectedMediaException('SoundCloud track uses DRM-protected stream');
             }
 
@@ -486,7 +521,14 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         );
 
         if (! $result->successful()) {
-            throw new RuntimeException($result->errorOutput());
+            $error = $result->errorOutput();
+            if (str_contains(strtolower($error), 'drm protected')) {
+                $this->markBlockedFromError($error);
+
+                throw new ProtectedMediaException($error);
+            }
+
+            throw new RuntimeException($error);
         }
 
         return trim($result->output());
@@ -504,6 +546,57 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         $transcodings = is_array($item['media']['transcodings'] ?? null) ? $item['media']['transcodings'] : [];
 
         return $this->selectPreviewTranscoding($transcodings) !== null;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $transcodings
+     */
+    private function isEncryptedOnlyTranscodings(array $transcodings): bool
+    {
+        if ($transcodings === []) {
+            return false;
+        }
+
+        foreach ($transcodings as $transcoding) {
+            if (! is_array($transcoding)) {
+                return false;
+            }
+            $protocol = strtolower(trim((string) ($transcoding['format']['protocol'] ?? '')));
+            if (! str_contains($protocol, 'encrypted')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function markBlockedFromError(string $error): void
+    {
+        if (preg_match('/\[soundcloud\]\s+(\d+):/i', $error, $matches) === 1) {
+            $this->markTrackBlocked($matches[1]);
+        }
+    }
+
+    private function markTrackBlocked(mixed $soundcloudId): void
+    {
+        if (! is_numeric($soundcloudId)) {
+            return;
+        }
+        $id = (int) $soundcloudId;
+        if ($id <= 0 || $this->isTrackBlocked($id)) {
+            return;
+        }
+
+        $blocked = Cache::get(self::BLOCKED_TRACKS_CACHE_KEY, []);
+        if (! is_array($blocked)) {
+            $blocked = [];
+        }
+        $blocked[$id] = time();
+        if (count($blocked) > self::BLOCKED_TRACKS_LIMIT) {
+            asort($blocked);
+            $blocked = array_slice($blocked, -self::BLOCKED_TRACKS_LIMIT, null, true);
+        }
+        Cache::forever(self::BLOCKED_TRACKS_CACHE_KEY, $blocked);
     }
 
     /**

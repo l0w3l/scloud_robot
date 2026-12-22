@@ -6,6 +6,7 @@ namespace App\Telegram\Handlers\Inline;
 
 use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Exceptions\Services\Soundcloud\BadFormatsException;
+use App\Exceptions\Services\Soundcloud\ProtectedMediaException;
 use App\Exceptions\TooLargeFileForDownloadException;
 use App\Models\GenericMedia;
 use App\Models\SoundcloudSearchTrack;
@@ -140,7 +141,7 @@ class SearchTracksHandler
         } elseif (is_string($trackUrl = $existedTrack)) {
             try {
                 $metadata = $telegramService->collectSoundcloudMetadata($trackUrl);
-            } catch (TooLargeFileForDownloadException) {
+            } catch (TooLargeFileForDownloadException|ProtectedMediaException) {
                 app(InlineAnswer::class)->send(
                     inlineQueryId: Extrasense::update()->inlineQuery->id,
                     results: [],

@@ -13,6 +13,7 @@ use App\Models\SoundcloudSearchTrack;
 use App\Models\SoundcloudTrack;
 use App\Models\YoutubeVideo;
 use App\Services\Telegram\Inline\InlineRequestContext;
+use App\Services\YtDlp\Soundcloud\SoundcloudService;
 use App\Services\YtDlp\YtDlpServiceFactory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -538,7 +539,12 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
     public function smartSoundcloudSearch(string $rawText, int $offset, int $limit): array
     {
         /** @var SoundcloudTrackInfoData[] */
-        $tracksFromSearch = Cache::remember('scsearch:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 300, fn () => $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit));
+        $tracksFromSearch = Cache::remember('scsearch:v2:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 300, fn () => $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit));
+        $soundcloud = app(SoundcloudService::class);
+        $tracksFromSearch = array_values(array_filter(
+            $tracksFromSearch,
+            fn (SoundcloudTrackInfoData $track): bool => ! $soundcloud->isTrackBlocked($track->soundcloud_id),
+        ));
 
         if ($tracksFromSearch === []) {
             return [];
