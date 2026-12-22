@@ -126,6 +126,14 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
 
     public function search(string $searchText, int $offset, int $limit = 20): array
     {
+        return $this->searchPage($searchText, $offset, $limit)['tracks'];
+    }
+
+    /**
+     * @return array{tracks: SoundcloudTrackInfoData[], next_offset: int|null}
+     */
+    public function searchPage(string $searchText, int $offset, int $limit = 20): array
+    {
         try {
             return $this->searchViaApi($searchText, $offset, $limit);
         } catch (\Throwable $e) {
@@ -139,58 +147,96 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
      * SoundCloud API v2 search is ~0.3-0.5s warm and avoids yt-dlp's per-item
      * thumbnail HEAD requests (which made scsearch take 7-11s).
      *
-     * @return SoundcloudTrackInfoData[]
+     * @return array{tracks: SoundcloudTrackInfoData[], next_offset: int|null}
      */
     private function searchViaApi(string $searchText, int $offset, int $limit): array
     {
         $deadline = microtime(true) + $this->requestBudget();
         $baseUrl = rtrim((string) config('services.soundcloud.base_url', 'https://api-v2.soundcloud.com'), '/');
         $clientId = $this->resolveClientId();
+        $currentOffset = max(0, $offset);
 
-        $fetch = function (string $clientId) use ($baseUrl, $searchText, $offset, $limit, $deadline) {
+        $fetch = function (string $clientId, int $pageOffset) use ($baseUrl, $searchText, $limit, $deadline) {
             return $this->soundcloudHttp($this->remainingBudget($deadline))
                 ->acceptJson()
                 ->get($baseUrl.'/search/tracks', [
                     'q' => $searchText,
                     'client_id' => $clientId,
                     'limit' => $limit,
-                    'offset' => $offset,
+                    'offset' => $pageOffset,
                     'linked_partitioning' => 1,
                 ]);
         };
 
-        $response = $fetch($clientId);
-        if (in_array($response->status(), [401, 403], true)) {
-            Cache::forget(self::CLIENT_ID_CACHE_KEY);
-            $clientId = $this->resolveClientId(true);
-            $response = $fetch($clientId);
-        }
-
-        if (! $response->successful()) {
-            throw new BadFormatsException('SoundCloud API search failed: HTTP '.$response->status());
-        }
-
-        $items = $response->json('collection');
-        if (! is_array($items)) {
-            throw new BadFormatsException('SoundCloud API search returned an invalid payload');
-        }
-
-        $tracks = [];
-        foreach ($items as $item) {
-            if (! is_array($item)) {
-                continue;
+        for ($page = 0; $page < 4; $page++) {
+            $response = $fetch($clientId, $currentOffset);
+            if (in_array($response->status(), [401, 403], true)) {
+                Cache::forget(self::CLIENT_ID_CACHE_KEY);
+                $clientId = $this->resolveClientId(true);
+                $response = $fetch($clientId, $currentOffset);
             }
-            $track = $this->mapApiTrack($item);
-            if ($track !== null) {
-                $tracks[] = $track;
+
+            if (! $response->successful()) {
+                throw new BadFormatsException('SoundCloud API search failed: HTTP '.$response->status());
             }
+
+            $payload = $response->json();
+            $items = is_array($payload) ? ($payload['collection'] ?? null) : null;
+            if (! is_array($items)) {
+                throw new BadFormatsException('SoundCloud API search returned an invalid payload');
+            }
+
+            $tracks = [];
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $track = $this->mapApiTrack($item);
+                if ($track !== null) {
+                    $tracks[] = $track;
+                }
+            }
+
+            $nextOffset = $this->nextSearchOffset($payload, $currentOffset, count($items), $limit);
+            if ($tracks !== [] || $nextOffset === null || $nextOffset <= $currentOffset) {
+                return [
+                    'tracks' => array_slice($tracks, 0, $limit),
+                    'next_offset' => $nextOffset,
+                ];
+            }
+
+            if ($deadline - microtime(true) < 0.3) {
+                return ['tracks' => [], 'next_offset' => $nextOffset];
+            }
+
+            $currentOffset = $nextOffset;
         }
 
-        return array_slice($tracks, 0, $limit);
+        return ['tracks' => [], 'next_offset' => null];
     }
 
     /**
-     * @return SoundcloudTrackInfoData[]
+     * @param  array<string, mixed>  $payload
+     */
+    private function nextSearchOffset(array $payload, int $currentOffset, int $itemCount, int $limit): ?int
+    {
+        $nextHref = $payload['next_href'] ?? null;
+        if (is_string($nextHref) && $nextHref !== '') {
+            parse_str((string) parse_url($nextHref, PHP_URL_QUERY), $query);
+            if (isset($query['offset']) && is_numeric($query['offset'])) {
+                $nextOffset = (int) $query['offset'];
+
+                return $nextOffset > $currentOffset ? $nextOffset : null;
+            }
+
+            return $currentOffset + $limit;
+        }
+
+        return $itemCount >= $limit ? $currentOffset + $limit : null;
+    }
+
+    /**
+     * @return array{tracks: SoundcloudTrackInfoData[], next_offset: int|null}
      */
     private function searchViaYtDlp(string $searchText, int $offset, int $limit): array
     {
@@ -220,9 +266,11 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         }
 
         $metadataCollection = [];
+        $rawCount = 0;
 
         foreach (json_decode($processResult->output(), true)['entries'] ?? [] as $metadata) {
             if (is_array($metadata)) {
+                $rawCount++;
                 $track = SoundcloudTrackInfoData::from($metadata);
                 if (! $this->isTrackBlocked($track->soundcloud_id)) {
                     $metadataCollection[] = $track;
@@ -230,7 +278,10 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
             }
         }
 
-        return $metadataCollection;
+        return [
+            'tracks' => $metadataCollection,
+            'next_offset' => $rawCount >= $limit ? $offset + $limit : null,
+        ];
     }
 
     private function resolveClientId(bool $refresh = false): string

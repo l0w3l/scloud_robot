@@ -1,5 +1,6 @@
 <?php
 
+use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Jobs\Telegram\HandleUpdateJob;
 use App\Services\Telegram\Inline\InlineAnswer;
 use App\Services\Telegram\Inline\InlineRequestContext;
@@ -63,6 +64,34 @@ it('answers a live SoundCloud API search synchronously without spawning yt-dlp',
     Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerInlineQuery') && $request['results'] === []);
     Bus::assertNothingDispatched();
     expect(app(InlineRequestContext::class)->active())->toBeFalse();
+});
+
+it('continues SoundCloud inline pagination when filtered search results are fewer than the page limit', function () {
+    Bus::fake();
+    Http::fake(['*' => Http::response(['ok' => true, 'result' => true])]);
+    Process::fake();
+    $service = Mockery::mock(TelegramServiceInterface::class);
+    $service->shouldReceive('resolveSoundcloudLink')->once()->andReturnNull();
+    $service->shouldReceive('resolveYoutubeLink')->once()->andReturnNull();
+    $service->shouldReceive('smartSoundcloudSearch')->once()->andReturn([
+        'tracks' => [SoundcloudTrackInfoData::from([
+            'id' => 71,
+            'uploader' => 'Artist',
+            'title' => 'Playable Track',
+            'webpage_url' => 'https://soundcloud.com/artist/playable',
+            'page_url' => 'https://soundcloud.com/artist/playable',
+            'thumbnails' => [['url' => 'https://i1.sndcdn.com/artworks-track-original.jpg', 'width' => null, 'height' => null]],
+        ])],
+        'next_offset' => 20,
+    ]);
+    app()->instance(TelegramServiceInterface::class, $service);
+    $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'test-secret')
+        ->postJson('/api/webhook', json_decode(responsiveInlineUpdate('test')->getRaw(), true))->assertOk();
+    Process::assertNothingRan();
+    Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerInlineQuery')
+        && count($request['results'] ?? []) === 1
+        && ($request['next_offset'] ?? null) === '20');
+    Bus::assertNothingDispatched();
 });
 
 it('bounds a fallback yt-dlp search process to four seconds and sends its answer synchronously', function () {

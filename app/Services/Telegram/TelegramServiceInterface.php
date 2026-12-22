@@ -35,7 +35,7 @@ interface TelegramServiceInterface extends ServiceInterface
     public function downloadSoundcloudTrack(string $trackUrl, SoundcloudTrackInfoData $metadata, ?callable $eventHadnler = null): SoundcloudTrack;
 
     /**
-     * @return array<int, SoundcloudTrack|SoundcloudTrackInfoData>
+     * @return array{tracks: array<int, SoundcloudTrack|SoundcloudTrackInfoData>, next_offset: int|null}
      */
     public function smartSoundcloudSearch(string $rawText, int $offset, int $limit): array;
 }

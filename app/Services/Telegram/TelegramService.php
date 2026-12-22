@@ -538,16 +538,29 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
 
     public function smartSoundcloudSearch(string $rawText, int $offset, int $limit): array
     {
-        /** @var SoundcloudTrackInfoData[] */
-        $tracksFromSearch = Cache::remember('scsearch:v2:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 300, fn () => $this->ytDlpServiceFactory->soundcloud()->search($rawText, $offset, $limit));
+        /** @var array{tracks: SoundcloudTrackInfoData[], next_offset: int|null} $page */
+        $page = Cache::remember('scsearch:v3:'.hash('sha256', json_encode([$rawText, $offset, $limit])), 300, function () use ($rawText, $offset, $limit) {
+            $service = $this->ytDlpServiceFactory->soundcloud();
+            if ($service instanceof SoundcloudService) {
+                return $service->searchPage($rawText, $offset, $limit);
+            }
+
+            $tracks = $service->search($rawText, $offset, $limit);
+
+            return [
+                'tracks' => $tracks,
+                'next_offset' => count($tracks) >= $limit ? $offset + $limit : null,
+            ];
+        });
+        $nextOffset = $page['next_offset'];
         $soundcloud = app(SoundcloudService::class);
         $tracksFromSearch = array_values(array_filter(
-            $tracksFromSearch,
+            $page['tracks'],
             fn (SoundcloudTrackInfoData $track): bool => ! $soundcloud->isTrackBlocked($track->soundcloud_id),
         ));
 
         if ($tracksFromSearch === []) {
-            return [];
+            return ['tracks' => [], 'next_offset' => $nextOffset];
         }
         SoundcloudSearchTrack::upsert(array_map(fn ($track) => [
             'soundcloud_id' => $track->soundcloud_id,
@@ -556,6 +569,9 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
         $cached = SoundcloudTrack::whereIn('soundcloud_id', array_map(fn ($track) => $track->soundcloud_id, $tracksFromSearch))
             ->whereNotNull('file_id')->with('thumbnails')->get()->keyBy('soundcloud_id');
 
-        return array_map(fn ($track) => $cached->get($track->soundcloud_id) ?? $track, $tracksFromSearch);
+        return [
+            'tracks' => array_map(fn ($track) => $cached->get($track->soundcloud_id) ?? $track, $tracksFromSearch),
+            'next_offset' => $nextOffset,
+        ];
     }
 }

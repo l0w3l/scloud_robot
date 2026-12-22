@@ -121,16 +121,20 @@ class SearchTracksHandler
             self::answerInlineQuerySoundcloud($tracksByUser->all());
         } else {
             try {
-                $tracksFromSearch = $telegramService->smartSoundcloudSearch(mb_substr($rawText, 0, 200), $offset, self::LIMIT);
+                $page = $telegramService->smartSoundcloudSearch(mb_substr($rawText, 0, 200), $offset, self::LIMIT);
             } catch (ProcessTimedOutException|BadFormatsException $e) {
                 Log::notice('Inline search unavailable', ['reason' => class_basename($e)]);
-                $tracksFromSearch = [];
+                $page = ['tracks' => [], 'next_offset' => null];
             } catch (\Throwable $e) {
                 Log::warning('Inline search failed', ['reason' => class_basename($e)]);
-                $tracksFromSearch = [];
+                $page = ['tracks' => [], 'next_offset' => null];
             }
 
-            self::answerInlineQuerySoundcloud($tracksFromSearch);
+            $nextOffset = $page['next_offset'];
+            self::answerInlineQuerySoundcloud(
+                $page['tracks'],
+                $nextOffset !== null && $nextOffset <= 1000 ? (string) $nextOffset : '',
+            );
         }
     }
 
@@ -166,7 +170,7 @@ class SearchTracksHandler
         }
     }
 
-    public static function answerInlineQuerySoundcloud(array|SoundcloudTrack|SoundcloudTrackInfoData $trackInfo): bool|FailResult
+    public static function answerInlineQuerySoundcloud(array|SoundcloudTrack|SoundcloudTrackInfoData $trackInfo, ?string $nextOffset = null): bool|FailResult
     {
         if ($trackInfo instanceof SoundcloudTrack || $trackInfo instanceof SoundcloudTrackInfoData) {
             return app(InlineAnswer::class)->send(
@@ -188,7 +192,7 @@ class SearchTracksHandler
                 ],
                 cacheTime: 5,
                 isPersonal: true,
-                nextOffset: count($trackInfoCollection) >= self::LIMIT ? (string) (min(1000, (int) Extrasense::update()->inlineQuery->offset) + self::LIMIT) : '',
+                nextOffset: $nextOffset ?? (count($trackInfoCollection) >= self::LIMIT ? (string) (min(1000, (int) Extrasense::update()->inlineQuery->offset) + self::LIMIT) : ''),
                 button: new InlineQueryResultsButton('@'.Extrasense::profile()->username, startParameter: 'add'),
             );
         }

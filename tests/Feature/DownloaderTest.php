@@ -116,6 +116,103 @@ it('skips SoundCloud search results that only expose DRM encrypted audio', funct
     Process::assertNothingRan();
 });
 
+it('keeps SoundCloud search pagination when DRM filtering shrinks a page', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('a', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+    ]);
+    Http::fake([
+        'api-v2.soundcloud.com/search/tracks*' => Http::response([
+            'collection' => [[
+                'id' => 21,
+                'title' => 'Playable Track',
+                'permalink_url' => 'https://soundcloud.com/artist/playable',
+                'duration' => 180000,
+                'streamable' => true,
+                'policy' => 'ALLOW',
+                'user' => ['id' => 1, 'username' => 'Artist'],
+            ], [
+                'id' => 22,
+                'title' => 'DRM Track',
+                'permalink_url' => 'https://soundcloud.com/artist/drm',
+                'duration' => 180000,
+                'streamable' => true,
+                'policy' => 'MONETIZE',
+                'user' => ['id' => 2, 'username' => 'Label'],
+                'media' => ['transcodings' => [[
+                    'url' => 'https://api-v2.soundcloud.com/media/drm/stream/cbc-encrypted-hls',
+                    'preset' => 'aac_160k',
+                    'format' => ['protocol' => 'cbc-encrypted-hls'],
+                ]]],
+            ]],
+            'next_href' => 'https://api-v2.soundcloud.com/search/tracks?q=test&limit=20&offset=20',
+        ]),
+    ]);
+    Process::fake();
+
+    $page = (new SoundcloudService)->searchPage('test', 0, 20);
+
+    expect($page['tracks'])->toHaveCount(1)
+        ->and($page['tracks'][0]->soundcloud_id)->toBe(21)
+        ->and($page['next_offset'])->toBe(20);
+    Process::assertNothingRan();
+});
+
+it('skips SoundCloud search pages containing only DRM results', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('a', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+    ]);
+    $offsets = [];
+    Http::fake(function ($request) use (&$offsets) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $params);
+        $offset = (int) ($params['offset'] ?? 0);
+        $offsets[] = $offset;
+
+        if ($offset === 0) {
+            return Http::response([
+                'collection' => [[
+                    'id' => 31,
+                    'title' => 'DRM Track',
+                    'permalink_url' => 'https://soundcloud.com/artist/drm',
+                    'duration' => 180000,
+                    'streamable' => true,
+                    'policy' => 'MONETIZE',
+                    'user' => ['id' => 2, 'username' => 'Label'],
+                    'media' => ['transcodings' => [[
+                        'url' => 'https://api-v2.soundcloud.com/media/drm/stream/cbc-encrypted-hls',
+                        'preset' => 'aac_160k',
+                        'format' => ['protocol' => 'cbc-encrypted-hls'],
+                    ]]],
+                ]],
+                'next_href' => 'https://api-v2.soundcloud.com/search/tracks?q=test&limit=20&offset=20',
+            ]);
+        }
+
+        return Http::response([
+            'collection' => [[
+                'id' => 32,
+                'title' => 'Next Playable Track',
+                'permalink_url' => 'https://soundcloud.com/artist/next',
+                'duration' => 180000,
+                'streamable' => true,
+                'policy' => 'ALLOW',
+                'user' => ['id' => 1, 'username' => 'Artist'],
+            ]],
+            'next_href' => 'https://api-v2.soundcloud.com/search/tracks?q=test&limit=20&offset=40',
+        ]);
+    });
+    Process::fake();
+
+    $page = (new SoundcloudService)->searchPage('test', 0, 20);
+
+    expect($offsets)->toBe([0, 20])
+        ->and($page['tracks'])->toHaveCount(1)
+        ->and($page['tracks'][0]->soundcloud_id)->toBe(32)
+        ->and($page['next_offset'])->toBe(40);
+    Process::assertNothingRan();
+});
+
 it('resolves SoundCloud preview streams through the API before falling back to yt-dlp', function () {
     config([
         'services.soundcloud.client_id' => str_repeat('b', 32),
