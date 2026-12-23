@@ -472,6 +472,23 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
         return $directLink !== null ? $this->extractSoundcloudPlaylistUrl($directLink) : null;
     }
 
+    public function resolveSoundcloudProfileLink(string $rawText): ?string
+    {
+        $profileUrl = $this->extractSoundcloudProfileUrl($rawText);
+        if ($profileUrl !== null) {
+            return $profileUrl;
+        }
+
+        $shortUrl = $this->extractSoundcloudShortUrl($rawText);
+        if ($shortUrl === null || SoundcloudTrack::whereShortUrl($shortUrl)->exists()) {
+            return null;
+        }
+
+        $directLink = $this->resolveSoundcloudShortLink($shortUrl);
+
+        return $directLink !== null ? $this->extractSoundcloudProfileUrl($directLink) : null;
+    }
+
     public function resolveSoundcloudLink(string $rawText): null|string|SoundcloudTrack
     {
         $shortUrl = $this->extractSoundcloudShortUrl($rawText);
@@ -519,6 +536,24 @@ class TelegramService extends AbstractService implements TelegramServiceInterfac
         return preg_match('~https://soundcloud\.com/[A-Za-z0-9_-]+/sets/[A-Za-z0-9_-]+(?=\/?(?:[?#\s]|$))~', $text, $match) === 1
             ? $match[0]
             : null;
+    }
+
+    private function extractSoundcloudProfileUrl(string $text): ?string
+    {
+        if (preg_match('~https://soundcloud\.com/([A-Za-z0-9_-]+)(?=\/?(?:[?#\s]|$))~', $text, $match) !== 1) {
+            return null;
+        }
+
+        $reserved = [
+            'apps', 'charts', 'discover', 'feed', 'groups', 'imprint', 'jobs', 'messages',
+            'mobile', 'notifications', 'pages', 'people', 'popular', 'privacy', 'search',
+            'sets', 'settings', 'station', 'stream', 'tags', 'terms-of-use', 'upload', 'you',
+        ];
+        if (in_array(strtolower($match[1]), $reserved, true)) {
+            return null;
+        }
+
+        return $match[0];
     }
 
     private function extractSoundcloudShortUrl(string $text): ?string

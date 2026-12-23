@@ -59,7 +59,7 @@ class ConfirmSoundcloudPlaylistButton extends AbstractCallbackButton
             $tracks = is_array($payload['tracks'] ?? null) ? array_values($payload['tracks']) : [];
 
             $store = app(SoundcloudPlaylistRunStore::class);
-            $run = $store->create($token, $title, $tracks);
+            $run = $store->create($token, $title, $tracks, (string) ($payload['type'] ?? 'playlist'));
             $total = (int) $run['total'];
 
             $presenter = app(SoundcloudPlaylistPresenter::class);

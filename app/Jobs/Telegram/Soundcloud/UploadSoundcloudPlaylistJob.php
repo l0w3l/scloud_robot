@@ -26,13 +26,18 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
 
     public function __construct(
         public readonly Update $context,
-        public readonly string $playlistUrl
+        public readonly string $playlistUrl,
+        public readonly string $type = 'playlist',
     ) {}
 
     public function handle(): void
     {
         Extrasense::imaginate($this->context, function () {
             $this->applyUserLocale();
+            $isProfile = $this->type === 'profile';
+            $metadataText = __($isProfile ? 'telegram.soundcloud.playlist.profile.metadata' : 'telegram.soundcloud.playlist.metadata');
+            $errorText = __($isProfile ? 'telegram.soundcloud.playlist.profile.error' : 'telegram.soundcloud.playlist.error');
+            $emptyText = __($isProfile ? 'telegram.soundcloud.playlist.profile.empty' : 'telegram.soundcloud.playlist.empty');
             $lock = Cache::lock('soundcloud:playlist:'.sha1($this->playlistUrl), 120);
             if (! $lock->get()) {
                 try {
@@ -48,7 +53,7 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
                 $message = $presenter->reply(fn (bool $custom) => $presenter->notice(
                     TelegramEmoji::SEARCH_ID,
                     '🔎',
-                    __('telegram.soundcloud.playlist.metadata'),
+                    $metadataText,
                     $custom,
                 ));
                 if ($message instanceof FailResult) {
@@ -59,7 +64,10 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
                 $messageId = $message->messageId;
 
                 try {
-                    $playlist = app(SoundcloudService::class)->getPlaylistInfo($this->playlistUrl);
+                    $soundcloud = app(SoundcloudService::class);
+                    $playlist = $isProfile
+                        ? $soundcloud->getProfileInfo($this->playlistUrl)
+                        : $soundcloud->getPlaylistInfo($this->playlistUrl);
                 } catch (\Throwable $e) {
                     report($e);
                     $presenter->edit(
@@ -68,7 +76,7 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
                         fn (bool $custom) => $presenter->notice(
                             TelegramEmoji::ALERT_ID,
                             '❗️',
-                            __('telegram.soundcloud.playlist.error'),
+                            $errorText,
                             $custom,
                         ),
                     );
@@ -101,7 +109,7 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
                         fn (bool $custom) => $presenter->notice(
                             TelegramEmoji::ALERT_ID,
                             '❗️',
-                            __('telegram.soundcloud.playlist.empty'),
+                            $emptyText,
                             $custom,
                         ),
                     );
@@ -109,12 +117,18 @@ class UploadSoundcloudPlaylistJob implements ShouldQueue
                     return;
                 }
 
-                $limit = max(1, (int) config('ytdlp.playlist_max_tracks', 50));
+                $limit = $isProfile
+                    ? max(1, (int) config('ytdlp.profile_max_tracks', 100))
+                    : max(1, (int) config('ytdlp.playlist_max_tracks', 50));
                 $available = count($normalized);
+                if ($isProfile && $available > $limit && ($playlist->available ?? 0) > $available) {
+                    $available = $playlist->available;
+                }
                 $selected = array_slice($normalized, 0, $limit);
                 $total = count($selected);
                 $payload = [
                     'playlist_url' => $this->playlistUrl,
+                    'type' => $isProfile ? 'profile' : 'playlist',
                     'title' => Str::limit($playlist->title, 60),
                     'uploader' => Str::limit($playlist->uploader, 60),
                     'available' => $available,

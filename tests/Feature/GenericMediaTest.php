@@ -520,7 +520,8 @@ it('resolves YouTube live and trailing slash links and falls back to generic for
     });
     foreach ([
         ['message' => 'https://www.youtube.com/playlist?list=PL123', 'job' => PrepareGenericMediaJob::class],
-        ['message' => 'https://soundcloud.com/artist/sets/name', 'job' => UploadSoundcloudPlaylistJob::class],
+        ['message' => 'https://soundcloud.com/artist/sets/name', 'job' => UploadSoundcloudPlaylistJob::class, 'type' => 'playlist'],
+        ['message' => 'https://soundcloud.com/artist', 'job' => UploadSoundcloudPlaylistJob::class, 'type' => 'profile'],
         ['message' => 'https://www.youtube.com/live/dQw4w9WgXcQ', 'job' => PullMetadataJob::class],
     ] as $index => $case) {
         Bus::fake();
@@ -535,5 +536,11 @@ it('resolves YouTube live and trailing slash links and falls back to generic for
         ]));
         app(TelegramDispatcher::class)->dispatch($update);
         Bus::assertDispatched($case['job']);
+        if (isset($case['type'])) {
+            Bus::assertDispatched(
+                UploadSoundcloudPlaylistJob::class,
+                fn (UploadSoundcloudPlaylistJob $job) => $job->type === $case['type'],
+            );
+        }
     }
 });

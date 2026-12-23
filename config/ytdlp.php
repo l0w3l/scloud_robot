@@ -25,6 +25,7 @@ return [
 
     'max_bytes' => (int) env('YTDLP_MAX_BYTES', 50_000_000),
     'playlist_max_tracks' => max(1, (int) env('YTDLP_PLAYLIST_MAX_TRACKS', 50)),
+    'profile_max_tracks' => max(1, (int) env('YTDLP_PROFILE_MAX_TRACKS', 100)),
     'metadata_timeout' => (int) env('YTDLP_METADATA_TIMEOUT', 90),
     'download_timeout' => (int) env('YTDLP_DOWNLOAD_TIMEOUT', 600),
     'temp_ttl_hours' => (int) env('YTDLP_TEMP_TTL_HOURS', 24),

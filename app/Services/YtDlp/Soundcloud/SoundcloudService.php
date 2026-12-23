@@ -72,6 +72,134 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
         }
     }
 
+    public function getProfileInfo(string $url): SoundcloudPlaylistInfoData
+    {
+        $this->assertProfileUrl($url);
+
+        return $this->profileViaApi($url);
+    }
+
+    private function profileViaApi(string $url): SoundcloudPlaylistInfoData
+    {
+        $deadline = microtime(true) + $this->requestBudget();
+        $baseUrl = rtrim((string) config('services.soundcloud.base_url', 'https://api-v2.soundcloud.com'), '/');
+        $clientId = $this->resolveClientId();
+
+        $response = $this->soundcloudHttp($this->remainingBudget($deadline))
+            ->acceptJson()
+            ->get($baseUrl.'/resolve?'.http_build_query([
+                'url' => $url,
+                'client_id' => $clientId,
+            ]));
+
+        if (in_array($response->status(), [401, 403], true)) {
+            Cache::forget(self::CLIENT_ID_CACHE_KEY);
+            $clientId = $this->resolveClientId(true);
+            $response = $this->soundcloudHttp($this->remainingBudget($deadline))
+                ->acceptJson()
+                ->get($baseUrl.'/resolve?'.http_build_query([
+                    'url' => $url,
+                    'client_id' => $clientId,
+                ]));
+        }
+
+        if (! $response->successful()) {
+            throw new BadFormatsException('SoundCloud profile resolve failed: HTTP '.$response->status());
+        }
+
+        $user = $response->json();
+        if (! is_array($user) || ($user['kind'] ?? null) !== 'user' || ! is_numeric($user['id'] ?? null)) {
+            throw new BadFormatsException('SoundCloud profile resolve returned an invalid payload');
+        }
+
+        $userId = (int) $user['id'];
+        $limit = max(1, (int) config('ytdlp.profile_max_tracks', 100));
+        $fetchTarget = $limit + 1;
+        $scanLimit = max($fetchTarget * 4, 200);
+
+        $tracks = [];
+        $scanned = 0;
+        $pages = 0;
+        $nextUrl = $baseUrl.'/users/'.$userId.'/tracks?'.http_build_query([
+            'limit' => 50,
+            'linked_partitioning' => 1,
+        ]);
+
+        while ($nextUrl !== null && count($tracks) < $fetchTarget && $scanned < $scanLimit && $pages < 20) {
+            if ($pages > 0 && $deadline - microtime(true) < 0.3) {
+                break;
+            }
+            $pages++;
+
+            $pageUrl = $this->withClientId($nextUrl, $clientId);
+            $pageResponse = $this->soundcloudHttp($this->remainingBudget($deadline))
+                ->acceptJson()
+                ->get($pageUrl);
+
+            if (in_array($pageResponse->status(), [401, 403], true)) {
+                Cache::forget(self::CLIENT_ID_CACHE_KEY);
+                $clientId = $this->resolveClientId(true);
+                $pageResponse = $this->soundcloudHttp($this->remainingBudget($deadline))
+                    ->acceptJson()
+                    ->get($this->withClientId($nextUrl, $clientId));
+            }
+
+            if (! $pageResponse->successful()) {
+                throw new BadFormatsException('SoundCloud profile tracks request failed: HTTP '.$pageResponse->status());
+            }
+
+            $page = $pageResponse->json();
+            if (! is_array($page)) {
+                throw new BadFormatsException('SoundCloud profile tracks returned an invalid payload');
+            }
+
+            $collection = is_array($page['collection'] ?? null) ? $page['collection'] : [];
+            foreach ($collection as $item) {
+                if ($scanned >= $scanLimit || count($tracks) >= $fetchTarget) {
+                    break;
+                }
+                if (! is_array($item)) {
+                    continue;
+                }
+                $scanned++;
+                $track = $this->mapApiTrack($item);
+                if ($track !== null && ! isset($tracks[$track->soundcloud_id])) {
+                    $tracks[$track->soundcloud_id] = $track;
+                }
+            }
+
+            $next = $page['next_href'] ?? null;
+            $nextUrl = is_string($next) && str_starts_with($next, $baseUrl.'/') ? $next : null;
+        }
+
+        $username = trim((string) ($user['username'] ?? ''));
+        $fullName = trim((string) ($user['full_name'] ?? ''));
+        $title = $fullName !== '' ? $fullName : ($username !== '' ? $username : 'SoundCloud profile');
+        $uploader = $username !== '' ? $username : $title;
+        $webpageUrl = trim((string) ($user['permalink_url'] ?? ''));
+        if ($webpageUrl === '') {
+            $webpageUrl = $url;
+        }
+        $trackCount = is_numeric($user['track_count'] ?? null) ? (int) $user['track_count'] : null;
+
+        return new SoundcloudPlaylistInfoData(
+            title: $title,
+            uploader: $uploader,
+            webpage_url: $webpageUrl,
+            tracks: new DataCollection(SoundcloudTrackInfoData::class, array_values($tracks)),
+            available: $trackCount !== null && $trackCount > 0 ? $trackCount : null,
+        );
+    }
+
+    private function withClientId(string $url, string $clientId): string
+    {
+        $parts = explode('?', $url, 2);
+        parse_str($parts[1] ?? '', $query);
+        $query['client_id'] = $clientId;
+
+        return $parts[0].'?'.http_build_query($query);
+    }
+
     private function playlistViaApi(string $url): SoundcloudPlaylistInfoData
     {
         $deadline = microtime(true) + $this->requestBudget();
@@ -954,6 +1082,13 @@ class SoundcloudService extends AbstractService implements YtDlpServiceInterface
     {
         if (! preg_match('~^https://soundcloud\.com/[A-Za-z0-9_-]+/sets/[A-Za-z0-9_-]+(?:[?#].*)?$~D', $url)) {
             throw new BadFormatsException('Invalid SoundCloud playlist URL');
+        }
+    }
+
+    private function assertProfileUrl(string $url): void
+    {
+        if (! preg_match('~^https://soundcloud\.com/[A-Za-z0-9_-]+/?(?:[?#].*)?$~D', $url)) {
+            throw new BadFormatsException('Invalid SoundCloud profile URL');
         }
     }
 }

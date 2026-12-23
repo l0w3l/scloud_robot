@@ -46,13 +46,18 @@ class CancelSoundcloudPlaylistButton extends AbstractCallbackButton
         $messageId = (int) ($payload['message_id'] ?? 0);
         if ($chatId !== 0 && $messageId !== 0) {
             $presenter = app(SoundcloudPlaylistPresenter::class);
+            $cancelledText = __(
+                ($payload['type'] ?? 'playlist') === 'profile'
+                    ? 'telegram.soundcloud.playlist.profile.cancelled'
+                    : 'telegram.soundcloud.playlist.confirm.cancelled',
+            );
             $presenter->edit(
                 $chatId,
                 $messageId,
                 fn (bool $custom) => $presenter->notice(
                     null,
                     '✖️',
-                    __('telegram.soundcloud.playlist.confirm.cancelled'),
+                    $cancelledText,
                     $custom,
                     true,
                 ),

@@ -21,7 +21,14 @@ class DownloadSoundcloudTrackHandler
 
         $playlistUrl = $telegramService->resolveSoundcloudPlaylistLink($message->text ?? '');
         if ($playlistUrl !== null) {
-            UploadSoundcloudPlaylistJob::dispatch(Extrasense::update(), $playlistUrl)->onQueue('downloads');
+            UploadSoundcloudPlaylistJob::dispatch(Extrasense::update(), $playlistUrl, 'playlist')->onQueue('downloads');
+
+            return;
+        }
+
+        $profileUrl = $telegramService->resolveSoundcloudProfileLink($message->text ?? '');
+        if ($profileUrl !== null) {
+            UploadSoundcloudPlaylistJob::dispatch(Extrasense::update(), $profileUrl, 'profile')->onQueue('downloads');
 
             return;
         }

@@ -65,8 +65,17 @@ EOT
             'metadata' => 'Checking playlist…',
             'error' => 'Could not fetch the playlist. Check the link and try again later.',
             'empty' => 'There are no playable tracks in this playlist.',
+            'profile' => [
+                'metadata' => 'Checking profile…',
+                'error' => 'Could not fetch the profile tracks. Check the link and try again later.',
+                'empty' => 'There are no playable tracks on this profile.',
+                'question' => 'Download tracks from this profile?',
+                'cancelled' => 'Profile download cancelled.',
+            ],
+            'kind' => 'Playlist',
+            'kind_profile' => 'Profile',
             'confirm' => [
-                'title' => 'Playlist «:title»',
+                'title' => ':kind «:title»',
                 'uploader' => 'By: :uploader',
                 'tracks' => 'Tracks to download: :count',
                 'limited' => ':available available — downloading the first :count (limit).',
@@ -85,7 +94,7 @@ EOT
                 'started_toast' => 'Here we go! 🔥',
             ],
             'progress' => [
-                'title' => 'Playlist «:title»',
+                'title' => ':kind «:title»',
                 'tracks' => 'Tracks',
                 'pending' => 'Queued: :count',
                 'finished' => 'Done: :done of :total',

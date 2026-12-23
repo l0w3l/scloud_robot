@@ -16,7 +16,7 @@ class SoundcloudPlaylistRunStore
      * @param  array<int, mixed>  $tracks
      * @return array<string, mixed>
      */
-    public function create(string $token, string $title, array $tracks): array
+    public function create(string $token, string $title, array $tracks, string $type = 'playlist'): array
     {
         $items = [];
         foreach ($tracks as $track) {
@@ -41,6 +41,7 @@ class SoundcloudPlaylistRunStore
         }
 
         $run = [
+            'type' => $type,
             'title' => $title,
             'total' => count($items),
             'tracks' => $items,
@@ -124,6 +125,7 @@ class SoundcloudPlaylistRunStore
         $items[$index]['duration'] = $duration;
 
         $run = [
+            'type' => 'playlist',
             'title' => $title,
             'total' => $total,
             'tracks' => $items,

@@ -120,15 +120,17 @@ class SoundcloudPlaylistPresenter
     }
 
     /**
-     * @param  array{title?: string, uploader?: string, available?: int, total?: int, tracks?: array<int, mixed>}  $payload
+     * @param  array{type?: string, title?: string, uploader?: string, available?: int, total?: int, tracks?: array<int, mixed>}  $payload
      */
     public function confirmation(array $payload, string $token, bool $custom): InputRichMessage
     {
+        $isProfile = ($payload['type'] ?? 'playlist') === 'profile';
         $title = (string) ($payload['title'] ?? '');
         $uploader = (string) ($payload['uploader'] ?? '');
         $tracks = is_array($payload['tracks'] ?? null) ? array_values($payload['tracks']) : [];
         $total = (int) ($payload['total'] ?? count($tracks));
         $available = (int) ($payload['available'] ?? $total);
+        $kind = __($isProfile ? 'telegram.soundcloud.playlist.kind_profile' : 'telegram.soundcloud.playlist.kind');
 
         $music = TelegramEmoji::tag(TelegramEmoji::MUSIC_ID, '🎵', $custom);
         $notes = TelegramEmoji::tag(TelegramEmoji::NOTES_ID, '🎶', $custom);
@@ -136,7 +138,7 @@ class SoundcloudPlaylistPresenter
         $fire = TelegramEmoji::tag(TelegramEmoji::FIRE_ID, '🔥', $custom);
         $check = TelegramEmoji::tag(TelegramEmoji::CHECK_ID, '✅', $custom);
 
-        $html = '<h2>'.$music.' <b>'.e(__('telegram.soundcloud.playlist.confirm.title', ['title' => $title])).'</b></h2>';
+        $html = '<h2>'.$music.' <b>'.e(__('telegram.soundcloud.playlist.confirm.title', ['kind' => $kind, 'title' => $title])).'</b></h2>';
 
         if ($uploader !== '') {
             $html .= '<p>👤 '.e(__('telegram.soundcloud.playlist.confirm.uploader', ['uploader' => $uploader])).'</p>';
@@ -170,7 +172,8 @@ class SoundcloudPlaylistPresenter
             }
         }
 
-        $html .= '<blockquote>'.$fire.' <b>'.e(__('telegram.soundcloud.playlist.confirm.question')).'</b></blockquote>';
+        $question = __($isProfile ? 'telegram.soundcloud.playlist.profile.question' : 'telegram.soundcloud.playlist.confirm.question');
+        $html .= '<blockquote>'.$fire.' <b>'.e($question).'</b></blockquote>';
 
         $confirmData = e(ConfirmSoundcloudPlaylistButton::getCallbackDataId().$token);
         $cancelData = e(CancelSoundcloudPlaylistButton::getCallbackDataId().$token);
@@ -191,9 +194,11 @@ class SoundcloudPlaylistPresenter
      */
     public function progress(array $run, bool $custom): InputRichMessage
     {
+        $isProfile = ($run['type'] ?? 'playlist') === 'profile';
         $title = (string) ($run['title'] ?? '');
         $tracks = is_array($run['tracks'] ?? null) ? array_values($run['tracks']) : [];
         $total = max(1, count($tracks));
+        $kind = __($isProfile ? 'telegram.soundcloud.playlist.kind_profile' : 'telegram.soundcloud.playlist.kind');
 
         $finishedCount = 0;
         $doneCount = 0;
@@ -229,7 +234,7 @@ class SoundcloudPlaylistPresenter
         $fire = TelegramEmoji::tag(TelegramEmoji::FIRE_ID, '🔥', $custom);
         $check = TelegramEmoji::tag(TelegramEmoji::CHECK_ID, '✅', $custom);
 
-        $html = '<h2>'.$music.' <b>'.e(__('telegram.soundcloud.playlist.progress.title', ['title' => $title])).'</b></h2>';
+        $html = '<h2>'.$music.' <b>'.e(__('telegram.soundcloud.playlist.progress.title', ['kind' => $kind, 'title' => $title])).'</b></h2>';
         $html .= '<p><code>'.$this->bar($progress).'</code> <b>'.$labelIndex.'/'.$total.'</b> · '.$percentLabel.'%</p>';
         $html .= '<hr/>';
 

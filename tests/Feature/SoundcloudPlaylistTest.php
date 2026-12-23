@@ -1,5 +1,6 @@
 <?php
 
+use App\Data\YtDlp\Soundcloud\SoundcloudTrackInfoData;
 use App\Jobs\Telegram\Soundcloud\UploadSoundcloudPlaylistJob;
 use App\Jobs\Telegram\Soundcloud\UploadSoundcloudPlaylistTrackJob;
 use App\Models\SoundcloudTrack;
@@ -114,6 +115,85 @@ it('resolves SoundCloud playlist links including short share links', function ()
     Http::assertSentCount(1);
 });
 
+it('resolves SoundCloud profile links and short share links', function () {
+    Http::fake([
+        'on.soundcloud.com/short-user' => Http::response('', 302, [
+            'Location' => 'https://soundcloud.com/artist?si=secret',
+        ]),
+    ]);
+    $service = new TelegramService(app(YtDlpServiceFactory::class));
+
+    expect($service->resolveSoundcloudProfileLink('https://soundcloud.com/artist?si=abc'))
+        ->toBe('https://soundcloud.com/artist')
+        ->and($service->resolveSoundcloudProfileLink('https://soundcloud.com/artist/'))
+        ->toBe('https://soundcloud.com/artist')
+        ->and($service->resolveSoundcloudProfileLink('https://soundcloud.com/artist/sets/test'))
+        ->toBeNull()
+        ->and($service->resolveSoundcloudProfileLink('https://soundcloud.com/artist/track'))
+        ->toBeNull()
+        ->and($service->resolveSoundcloudProfileLink('https://soundcloud.com/discover'))
+        ->toBeNull()
+        ->and($service->resolveSoundcloudProfileLink('https://on.soundcloud.com/short-user'))
+        ->toBe('https://soundcloud.com/artist')
+        ->and($service->resolveSoundcloudLink('https://soundcloud.com/artist'))
+        ->toBeNull();
+    Http::assertSentCount(1);
+});
+
+it('resolves SoundCloud profile tracks with pagination and filtering', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('a', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+        'ytdlp.profile_max_tracks' => 3,
+    ]);
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), 'api-v2.soundcloud.com/resolve')) {
+            return Http::response([
+                'kind' => 'user',
+                'id' => 900,
+                'username' => 'artist',
+                'full_name' => 'Artist Name',
+                'permalink_url' => 'https://soundcloud.com/artist',
+                'track_count' => 4,
+            ]);
+        }
+        if (str_contains($request->url(), 'offset=cursor2')) {
+            return Http::response([
+                'collection' => [
+                    playlistApiTrack(403, 'Short Track', false, 10000),
+                    playlistApiTrack(404, 'Third Track'),
+                    playlistApiTrack(405, 'Fourth Track'),
+                ],
+                'next_href' => 'https://api-v2.soundcloud.com/users/900/tracks?offset=cursor3',
+            ]);
+        }
+
+        return Http::response([
+            'collection' => [
+                playlistApiTrack(401, 'First Track'),
+                playlistApiTrack(402, 'DRM Track', true),
+            ],
+            'next_href' => 'https://api-v2.soundcloud.com/users/900/tracks?limit=50&linked_partitioning=1&offset=cursor2',
+        ]);
+    });
+    Process::fake();
+
+    $profile = (new SoundcloudService)->getProfileInfo('https://soundcloud.com/artist');
+
+    expect($profile->title)->toBe('Artist Name')
+        ->and($profile->uploader)->toBe('artist')
+        ->and($profile->webpage_url)->toBe('https://soundcloud.com/artist')
+        ->and($profile->tracks?->count())->toBe(3)
+        ->and(array_map(fn (SoundcloudTrackInfoData $track) => $track->soundcloud_id, $profile->tracks?->items() ?? []))
+        ->toBe([401, 404, 405]);
+    Process::assertNothingRan();
+    Http::assertSent(function ($request) {
+        return str_contains($request->url(), 'api-v2.soundcloud.com/users/900/tracks')
+            && str_contains($request->url(), 'offset=cursor2')
+            && str_contains($request->url(), 'client_id='.str_repeat('a', 32));
+    });
+});
+
 it('asks for confirmation with a bright button and stores the pending playlist', function () {
     config([
         'services.soundcloud.client_id' => str_repeat('a', 32),
@@ -203,6 +283,81 @@ it('asks for confirmation with a bright button and stores the pending playlist',
         ->and($cached['tracks'][0]['url'])->toBe('https://soundcloud.com/artist/track-201')
         ->and($cached['tracks'][0]['soundcloud_id'])->toBe(201)
         ->and($cached['tracks'][0]['duration'])->toBe(180.0);
+    Process::assertNothingRan();
+});
+
+it('asks for confirmation when a SoundCloud profile link is sent', function () {
+    config([
+        'services.soundcloud.client_id' => str_repeat('a', 32),
+        'services.soundcloud.base_url' => 'https://api-v2.soundcloud.com',
+        'ytdlp.profile_max_tracks' => 2,
+    ]);
+    Http::fake([
+        'api-v2.soundcloud.com/resolve*' => Http::response([
+            'kind' => 'user',
+            'id' => 900,
+            'username' => 'artist',
+            'full_name' => 'Artist Name',
+            'permalink_url' => 'https://soundcloud.com/artist',
+            'track_count' => 3,
+        ]),
+        'api-v2.soundcloud.com/users/900/tracks*' => Http::response([
+            'collection' => [
+                playlistApiTrack(601, 'First Track'),
+                playlistApiTrack(602, 'Second Track'),
+                playlistApiTrack(603, 'Third Track'),
+            ],
+        ]),
+    ]);
+    Process::fake();
+    Bus::fake();
+
+    $posts = [];
+    $transport = Mockery::mock(TransportInterface::class);
+    $transport->shouldReceive('post')->zeroOrMoreTimes()->andReturnUsing(function ($endpoint, $body) use (&$posts) {
+        $posts[] = [$endpoint, json_decode($body, true)];
+        if (str_ends_with($endpoint, '/sendRichMessage')) {
+            return new ApiResponse(200, json_encode(['ok' => true, 'result' => [
+                'message_id' => 77,
+                'date' => time(),
+                'chat' => ['id' => 123, 'type' => 'private'],
+            ]]));
+        }
+
+        return new ApiResponse(200, '{"ok":true,"result":true}');
+    });
+    SpiritBox::swap(new TelegramBotApi('test', transport: $transport));
+    $update = Update::fromJson(json_encode([
+        'update_id' => 502,
+        'message' => [
+            'message_id' => 1,
+            'date' => time(),
+            'chat' => ['id' => 123, 'type' => 'private'],
+            'from' => ['id' => 77, 'is_bot' => false, 'first_name' => 'Test'],
+            'text' => 'https://soundcloud.com/artist',
+        ],
+    ]));
+
+    (new UploadSoundcloudPlaylistJob($update, 'https://soundcloud.com/artist', 'profile'))->handle();
+
+    $edit = collect($posts)->first(fn (array $post) => str_ends_with($post[0], '/editMessageText'));
+    expect($edit)->not->toBeNull()
+        ->and($edit[1]['rich_message']['html'])->toContain('Profile «Artist Name»')
+        ->and($edit[1]['rich_message']['html'])->toContain('Download tracks from this profile?')
+        ->and($edit[1]['rich_message']['html'])->toContain('3 available — downloading the first 2 (limit).')
+        ->and($edit[1]['rich_message']['html'])->toContain('Download 2')
+        ->and($edit[1]['rich_message']['html'])->toContain('First Track');
+    $html = $edit[1]['rich_message']['html'];
+    preg_match_all('/data="([^"]+)"/', $html, $matches);
+    $prefix = ConfirmSoundcloudPlaylistButton::getCallbackDataId();
+    $confirmData = collect($matches[1])->first(fn (string $data) => str_starts_with($data, $prefix));
+    $token = substr((string) $confirmData, strlen($prefix));
+    $cached = Cache::get('soundcloud:playlist:pending:'.$token);
+    expect($cached)->toBeArray()
+        ->and($cached['type'])->toBe('profile')
+        ->and($cached['title'])->toBe('Artist Name')
+        ->and($cached['tracks'])->toHaveCount(2)
+        ->and($cached['tracks'][0]['soundcloud_id'])->toBe(601);
     Process::assertNothingRan();
 });
 

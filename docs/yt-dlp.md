@@ -8,7 +8,7 @@
 
 | Сервис / место | Назначение | Особенности |
 | --- | --- | --- |
-| `SoundcloudService` | метаданные, поиск, плейлисты, скачивание MP3, preview URL | inline-поиск ограничен 4 с, плейлисты через API `/resolve` с fallback на `--flat-playlist`, лимит `YTDLP_PLAYLIST_MAX_TRACKS`, общий кэш |
+| `SoundcloudService` | метаданные, поиск, плейлисты, профили, скачивание MP3, preview URL | inline-поиск ограничен 4 с, плейлисты через API `/resolve` с fallback на `--flat-playlist`, профили через `/users/{id}/tracks` с пагинацией, лимиты `YTDLP_PLAYLIST_MAX_TRACKS` / `YTDLP_PROFILE_MAX_TRACKS`, общий кэш |
 | `YoutubeService` | метаданные и видео YouTube/Shorts | `filesize`/`filesize_approx`, форматы до 50 МБ, приоритет оригинальной аудиодорожки (`language_preference`/`format_note`), выбор языка в чате |
 | `YoutubeMusicService` | аудиодорожка YouTube → MP3 | `-x --audio-format mp3 --audio-quality 0 --add-metadata` |
 | `TiktokService` | видео TikTok | `--remux-video mp4`, проверка размера после загрузки |
@@ -79,10 +79,12 @@
 - **Размер.** `--max-filesize` + жёсткая проверка фактического размера после
   скачивания (важно для HLS/combined, где размер заранее неизвестен). Файлы
   пишутся в уникальный каталог задачи и удаляются в `finally`.
-- **Плейлисты.** Для обычных ссылок используется `--no-playlist`; для каруселей
-  берётся первый элемент с медиа. Плейлисты SoundCloud (`/user/sets/...` и
-  короткие `on.soundcloud.com`) резолвятся через API `/resolve`, DRM/короткие
-  треки отфильтровываются. Бот отправляет rich-сообщение (`sendRichMessage`)
+- **Плейлисты и профили.** Для обычных ссылок используется `--no-playlist`; для
+  каруселей берётся первый элемент с медиа. Плейлисты SoundCloud (`/user/sets/...`
+  и короткие `on.soundcloud.com`) резолвятся через API `/resolve`, профили
+  (`soundcloud.com/username`) — через `/resolve` + `/users/{id}/tracks` с
+  cursor-пагинацией (`next_href`); DRM/короткие треки отфильтровываются.
+  Бот отправляет rich-сообщение (`sendRichMessage`)
   с кнопкой подтверждения (`success`/`danger` + custom emoji из официального
   набора Topics), после подтверждения в очередь `downloads` ставятся отдельные
   задачи на каждый трек. Одно rich-сообщение обновляется через `editMessageText`
@@ -93,8 +95,9 @@
   Перед обращением к yt-dlp задача ищет трек в `soundcloud_tracks` по
   `soundcloud_id` из плейлиста; найденный `file_id` сразу встраивается в rich
   сообщение, поэтому повторные треки не скачиваются заново. По умолчанию
-  обрабатываются первые `YTDLP_PLAYLIST_MAX_TRACKS` (50). Остальные
-  плейлисты/каналы не поддерживаются намеренно (нагрузка/лимит).
+  обрабатываются первые `YTDLP_PLAYLIST_MAX_TRACKS` (50) для плейлиста или
+  `YTDLP_PROFILE_MAX_TRACKS` (100) для профиля. Остальные плейлисты/каналы не
+  поддерживаются намеренно (нагрузка/лимит).
 - **Кэш.** Общий `storage/app/yt-dlp-cache` для экстракторов и Deno; метаданные
   generic-медиа кэшируются в Laravel Cache на 5 минут; результаты SoundCloud
   поиска — 60 секунд; готовые SoundCloud-треки (включая треки из плейлистов)

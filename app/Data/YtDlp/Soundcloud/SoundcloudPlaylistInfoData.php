@@ -17,5 +17,6 @@ class SoundcloudPlaylistInfoData extends Data
         /** @var DataCollection<SoundcloudTrackInfoData> */
         #[DataCollectionOf(SoundcloudTrackInfoData::class)]
         public ?DataCollection $tracks = null,
+        public ?int $available = null,
     ) {}
 }
