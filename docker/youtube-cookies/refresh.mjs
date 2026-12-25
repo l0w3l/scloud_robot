@@ -32,6 +32,7 @@ let stopping = false;
 let loggedIn = false;
 let nextRefreshAt = 0;
 let lastLoginHintAt = 0;
+const expectedStops = new WeakSet();
 
 const status = {
     state: 'starting',
@@ -166,7 +167,8 @@ function chromiumArguments(mode) {
         '--disable-default-apps',
         '--disable-features=Translate,MediaRouter,OptimizationHints,'
             + 'AutofillServerCommunication,InterestFeedContentSuggestions,'
-            + 'CalculateNativeWinOcclusion,BackForwardCache,SpareRendererForSitePerProcess',
+            + 'CalculateNativeWinOcclusion,BackForwardCache,SpareRendererForSitePerProcess,'
+            + 'AudioServiceOutOfProcess',
         '--renderer-process-limit=1',
         '--js-flags=--max-old-space-size=192',
         '--disk-cache-size=67108864',
@@ -223,6 +225,7 @@ async function stopChild() {
     }
 
     const oldChild = child;
+    expectedStops.add(oldChild);
     try {
         oldChild.kill('SIGTERM');
     } catch {
@@ -259,7 +262,7 @@ async function launchBrowser(mode) {
     fs.closeSync(chromiumLog);
     child = spawnedChild;
     spawnedChild.on('exit', (code, signal) => {
-        if (!stopping && (code !== 0 || signal)) {
+        if (!stopping && !expectedStops.has(spawnedChild) && (code !== 0 || signal)) {
             log(`Chromium exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})`);
         }
         if (child === spawnedChild) {
@@ -476,9 +479,17 @@ async function tick() {
     if (!loggedIn || Date.now() >= nextRefreshAt) {
         const delay = await refresh(context);
 
-        if (browserMode === 'headful' && loggedIn) {
-            log('YouTube login confirmed; switching to low-memory headless Chromium');
-            await ensureBrowser('headless');
+        if (loggedIn) {
+            if (browserMode === 'headful') {
+                log('YouTube login confirmed; switching to low-memory headless Chromium');
+                await ensureBrowser('headless');
+            } else {
+                // The YouTube page keeps a large renderer heap allocated even after
+                // navigating to about:blank. A fresh headless shell on the same
+                // persistent profile releases it while keeping the exported snapshot.
+                log('Recycling headless Chromium to release renderer memory');
+                await launchBrowser('headless');
+            }
         }
 
         return delay;
