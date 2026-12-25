@@ -14,6 +14,7 @@ services:
   scheduler: *server-php
   queue: *server-php
   downloads: *server-php
+  youtube-cookies: *server-php
   ytdlp-pot:
     dns:
       - 1.1.1.1
