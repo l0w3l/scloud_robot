@@ -26,6 +26,7 @@ const config = {
 
 let child = null;
 let browser = null;
+let browserMode = null;
 let managedPage = null;
 let stopping = false;
 let loggedIn = false;
@@ -104,25 +105,88 @@ async function loadPreviousStatus() {
     }
 }
 
-function chromiumArguments() {
+function headlessShellPath() {
+    const root = process.env.PLAYWRIGHT_BROWSERS_PATH || '/ms-playwright';
+
+    try {
+        const directories = fs.readdirSync(root, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory() && entry.name.startsWith('chromium_headless_shell-'))
+            .map((entry) => entry.name)
+            .sort()
+            .reverse();
+
+        for (const directory of directories) {
+            const directoryPath = path.join(root, directory);
+            const subdirectories = fs.readdirSync(directoryPath, { withFileTypes: true })
+                .filter((entry) => entry.isDirectory());
+
+            for (const subdirectory of subdirectories) {
+                for (const binary of ['chrome-headless-shell', 'headless_shell']) {
+                    const candidate = path.join(directoryPath, subdirectory.name, binary);
+                    if (fs.existsSync(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    } catch {
+        // Fall back to the full Chromium build.
+    }
+
+    return null;
+}
+
+function browserExecutable(mode) {
+    if (mode === 'headful') {
+        return chromium.executablePath();
+    }
+
+    return headlessShellPath() ?? chromium.executablePath();
+}
+
+function chromiumArguments(mode) {
+    // Keep memory low on small servers without changing the persistent profile
+    // or the exported cookie jar: fewer renderer/helper processes, modest V8 heap,
+    // no spare renderer or background update services.
     const args = [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--no-zygote',
         `--user-data-dir=${config.profileDir}`,
         '--no-first-run',
         '--no-default-browser-check',
         '--password-store=basic',
         '--disable-dev-shm-usage',
         '--disable-gpu',
-        '--window-size=1280,800',
-        '--window-position=0,0',
+        '--disable-software-rasterizer',
+        '--in-process-gpu',
+        '--disable-extensions',
+        '--disable-component-update',
+        '--disable-sync',
+        '--disable-default-apps',
+        '--disable-features=Translate,MediaRouter,OptimizationHints,'
+            + 'AutofillServerCommunication,InterestFeedContentSuggestions,'
+            + 'CalculateNativeWinOcclusion,BackForwardCache,SpareRendererForSitePerProcess',
+        '--renderer-process-limit=1',
+        '--js-flags=--max-old-space-size=192',
+        '--disk-cache-size=67108864',
+        '--media-cache-size=16777216',
+        '--mute-audio',
         `--remote-debugging-port=${config.cdpPort}`,
         '--remote-allow-origins=*',
         '--lang=en-US',
-        config.youtubeUrl,
     ];
 
-    // Chromium's user-namespace sandbox is unavailable in many Docker hosts
-    // (Ubuntu 23.10+ AppArmor restrictions). The container itself is the isolation boundary.
-    args.unshift('--no-sandbox', '--disable-setuid-sandbox');
+    if (mode === 'headful') {
+        args.push('--window-size=1024,768', '--window-position=0,0', config.youtubeUrl);
+    } else {
+        // If the headless shell is unavailable, run full Chromium in new headless mode.
+        if (browserExecutable('headless') === chromium.executablePath()) {
+            args.push('--headless=new');
+        }
+        // Stay idle on about:blank until the next refresh cycle.
+        args.push('about:blank');
+    }
 
     return args;
 }
@@ -178,16 +242,17 @@ async function stopChild() {
     }
 }
 
-async function launchBrowser() {
+async function launchBrowser(mode) {
     await stopChild();
     browser = null;
+    browserMode = mode;
     managedPage = null;
 
-    const executable = chromium.executablePath();
-    log(`Launching Chromium (${executable})`);
+    const executable = browserExecutable(mode);
+    log(`Launching Chromium in ${mode} mode (${executable})`);
 
     const chromiumLog = fs.openSync('/tmp/chromium.log', 'w');
-    const spawnedChild = spawn(executable, chromiumArguments(), {
+    const spawnedChild = spawn(executable, chromiumArguments(mode), {
         env: { ...process.env, DISPLAY: config.display },
         stdio: ['ignore', chromiumLog, chromiumLog],
     });
@@ -209,12 +274,18 @@ async function launchBrowser() {
     log('Connected to Chromium via CDP');
 }
 
-async function ensureBrowser() {
-    if (browser && browser.isConnected()) {
+async function ensureBrowser(mode = browserMode ?? 'headless') {
+    if (browserMode !== mode) {
+        await stopChild();
+        browser = null;
+        managedPage = null;
+    }
+
+    if (browser && browser.isConnected() && browserMode === mode) {
         return browser;
     }
 
-    if (child && child.exitCode === null) {
+    if (browserMode === mode && child && child.exitCode === null) {
         try {
             browser = await chromium.connectOverCDP(`http://127.0.0.1:${config.cdpPort}`);
             log('Reconnected to Chromium via CDP');
@@ -225,7 +296,7 @@ async function ensureBrowser() {
         }
     }
 
-    await launchBrowser();
+    await launchBrowser(mode);
 
     return browser;
 }
@@ -355,12 +426,12 @@ async function refresh(context) {
 }
 
 async function tick() {
-    const currentBrowser = await ensureBrowser();
-    const context = await getContext(currentBrowser);
-    const cookies = await context.cookies();
+    let currentBrowser = await ensureBrowser();
+    let context = await getContext(currentBrowser);
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const youtubeCookies = filterYoutubeCookies(cookies, nowSeconds);
-    const signedIn = hasAuthCookies(youtubeCookies, nowSeconds);
+    let cookies = await context.cookies();
+    let youtubeCookies = filterYoutubeCookies(cookies, nowSeconds);
+    let signedIn = hasAuthCookies(youtubeCookies, nowSeconds);
 
     if (!signedIn) {
         if (loggedIn) {
@@ -368,30 +439,55 @@ async function tick() {
         }
         loggedIn = false;
         nextRefreshAt = 0;
-        await ensureLoginPage(context);
-        await persistStatus({
-            state: 'waiting_for_login',
-            logged_in: false,
-            cookie_count: youtubeCookies.length,
-            auth_cookie_count: 0,
-            next_refresh_at: null,
-            last_error: null,
-        });
 
-        const now = Date.now();
-        if (now - lastLoginHintAt >= 300_000) {
-            lastLoginHintAt = now;
-            log(
-                'Not signed in to YouTube. Open the noVNC URL from the README (SSH tunnel to 127.0.0.1:6080), '
-                + 'sign in with the dedicated/burner Google account, then leave the page open.',
-            );
+        if (browserMode !== 'headful') {
+            log('Switching to headful Chromium so you can sign in through noVNC');
+            currentBrowser = await ensureBrowser('headful');
+            context = await getContext(currentBrowser);
+            cookies = await context.cookies();
+            youtubeCookies = filterYoutubeCookies(cookies, nowSeconds);
+            signedIn = hasAuthCookies(youtubeCookies, nowSeconds);
         }
 
-        return config.loginPollSeconds;
+        if (!signedIn) {
+            await ensureLoginPage(context);
+            await persistStatus({
+                state: 'waiting_for_login',
+                logged_in: false,
+                cookie_count: youtubeCookies.length,
+                auth_cookie_count: 0,
+                next_refresh_at: null,
+                last_error: null,
+            });
+
+            const now = Date.now();
+            if (now - lastLoginHintAt >= 300_000) {
+                lastLoginHintAt = now;
+                log(
+                    'Not signed in to YouTube. Open the noVNC URL from the README (SSH tunnel to 127.0.0.1:6080), '
+                    + 'sign in with the dedicated/burner Google account, then leave the page open.',
+                );
+            }
+
+            return config.loginPollSeconds;
+        }
     }
 
     if (!loggedIn || Date.now() >= nextRefreshAt) {
-        return refresh(context);
+        const delay = await refresh(context);
+
+        if (browserMode === 'headful' && loggedIn) {
+            log('YouTube login confirmed; switching to low-memory headless Chromium');
+            await ensureBrowser('headless');
+        }
+
+        return delay;
+    }
+
+    if (browserMode === 'headful') {
+        await ensureBrowser('headless');
+
+        return 1;
     }
 
     const remainingSeconds = Math.max(1, Math.ceil((nextRefreshAt - Date.now()) / 1000));

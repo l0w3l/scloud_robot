@@ -118,7 +118,10 @@ reverse proxy, который направляет запросы на порт 
    хранятся в контейнере; вход намеренно ручной, чтобы Google не блокировал
    автоматический логин. Если сессия когда-нибудь истечёт, в статусе появится
    `waiting_for_login` — повторите вход через тот же noVNC. Проверить состояние:
-   `docker compose ... exec fpm php artisan ytdlp:status`.
+   `docker compose ... exec fpm php artisan ytdlp:status`. В обычном режиме
+   refresher работает на облегчённом headless Chromium, а для входа сам
+   переключается на полноценный Chromium с окном noVNC и после экспорта
+   возвращается обратно в headless-режим.
 
 3. Настроить HTTPS reverse proxy и зарегистрировать webhook:
 
