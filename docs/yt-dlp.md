@@ -13,6 +13,7 @@
 | `YoutubeMusicService` | аудиодорожка YouTube → MP3 | `-x --audio-format mp3 --audio-quality 0 --add-metadata` |
 | `TiktokService` | видео TikTok | `--remux-video mp4`, проверка размера после загрузки |
 | `GenericMediaService` | все остальные экстракторы yt-dlp | `-J --no-playlist`, кнопки форматов, audio/video/image, inline |
+| `youtube-cookies` (sidecar) | автономное поддержание cookies YouTube | headless Chromium + постоянный профиль, noVNC для однократного входа, атомарный экспорт в `storage/app/cookies.txt` |
 
 Все запуски идут через `App\Services\YtDlp\YtDlpClient` и массив аргументов
 (без shell), с `--` перед пользовательским URL. Бинарник выбирается
@@ -69,9 +70,28 @@
 - **Impersonation.** Не включаем глобально (может замедлять); `curl_cffi`
   используется экстракторами Instagram/TikTok автоматически. Для generic-сайтов
   можно задать `YTDLP_GENERIC_IMPERSONATE`; для всех — `YTDLP_IMPERSONATE`.
-- **Cookies.** `YTDLP_COOKIES_FILE` копируется в уникальный временный файл
-  (0600) на каждый процесс и удаляется после; параллельные воркеры не портят
-  общий cookie jar. `--cookies-from-browser` на сервере не используется.
+- **Cookies.** Автономный сервис `youtube-cookies` (dedicated Chromium с
+  постоянным профилем в volume `youtube-cookies-profile`) раз в
+  `YOUTUBE_COOKIES_REFRESH_INTERVAL` секунд (по умолчанию 3600) экспортирует
+  актуальные `youtube.com` cookies в `storage/app/cookies.txt`. Первый вход в
+  YouTube выполняется один раз вручную через noVNC (`127.0.0.1:6080`, в
+  `docker/.env` можно поменять bind/port); пароль и 2FA в контейнере не
+  хранятся, автоматический логин намеренно не скриптуется. Экспорт пишется во
+  временный файл с `0600` и атомарно переименовывается; если сессии нет,
+  предыдущий рабочий файл не перезаписывается. После каждого экспорта браузер
+  паркуется на `about:blank`, чтобы активная вкладка YouTube не ротировала
+  только что сохранённую сессию; при необходимости сервис сам переоткрывает
+  YouTube для следующего цикла. `YtDlpClient` копирует общий файл в уникальный
+  временный файл (0600) на каждый процесс и удаляется после; параллельные
+  воркеры не портят общий cookie jar. Без явного `YTDLP_COOKIES_FILE`
+  приложение автоматически использует `storage/app/cookies.txt`, если он есть;
+  явный `YTDLP_COOKIES_FILE` по-прежнему поддерживается для ручного экспорта
+  или других площадок. `--cookies-from-browser` на сервере не используется.
+  Использовать нужно отдельный burner-аккаунт и не входить в него с других
+  устройств (Google ротирует сессию). Известное ограничение: Google может
+  потребовать повторный вход через недели/месяцы — тогда статус станет
+  `waiting_for_login`, нужно снова войти через noVNC; совсем без ручного шага
+  обойтись нельзя без хрупкого/небезопасного скриптового логина.
 - **Retries/429.** Конечные retry-лимиты и экспоненциальные паузы из README
   yt-dlp; `--concurrent-fragments 4` — компромисс для DASH/HLS. Для
   rate-limited площадок можно включить `YTDLP_SLEEP_REQUESTS`/`YTDLP_SLEEP_INTERVAL`
@@ -140,9 +160,10 @@ Generic-обработчик `DownloadGenericMediaHandler` ловит любые
   login-gated контента.
 - **X/Twitter**: по умолчанию `api=graphql`; при 403 можно попробовать
   `YTDLP_EXTRACTOR_ARGS="twitter:api=legacy"` (или `syndication` как fallback).
-- **YouTube**: Deno + EJS + curl_cffi + опциональный PO provider; cookies для
-  age-restricted/private; не пиннить `player_client` навсегда, при CPU-нагрузке
-  на обфусцированном JS можно временно `youtube:player_client=default,-tv_samsung`.
+- **YouTube**: Deno + EJS + curl_cffi + опциональный PO provider + автономный
+  `youtube-cookies` для age-restricted/private/бот-проверок; не пиннить
+  `player_client` навсегда, при CPU-нагрузке на обфусцированном JS можно
+  временно `youtube:player_client=default,-tv_samsung`.
 - **Плагины**: yt-dlp plugins не проверяются; устанавливать только доверенные.
   В образе намеренно только `bgutil-ytdlp-pot-provider`.
 

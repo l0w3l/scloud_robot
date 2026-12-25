@@ -40,7 +40,7 @@ git checkout --detach "$revision"
 "${compose[@]}" up -d postgres redis ytdlp-pot
 "${compose[@]}" exec -T postgres sh -c 'for attempt in $(seq 1 60); do pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1'
 "${compose[@]}" run --rm setup
-"${compose[@]}" up -d --force-recreate fpm nginx queue downloads scheduler ytdlp-pot
+"${compose[@]}" up -d --force-recreate fpm nginx queue downloads scheduler ytdlp-pot youtube-cookies
 # Probe Laravel locally without depending on TLS/proxy DNS.
 "${compose[@]}" exec -T nginx sh -c 'for attempt in 1 2 3 4 5 6; do wget -q -O /dev/null http://127.0.0.1/up && exit 0; sleep 5; done; exit 1'
 "${compose[@]}" exec -T fpm php artisan ytdlp:status --json >/dev/null

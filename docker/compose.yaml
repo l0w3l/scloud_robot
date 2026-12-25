@@ -167,6 +167,36 @@ services:
     networks:
       - backend
 
+  # Persistent Chromium profile + periodic YouTube cookie export into storage/app/cookies.txt.
+  # One-time sign-in through noVNC (bound to localhost by default).
+  youtube-cookies:
+    build:
+      context: ./youtube-cookies
+      args:
+        HOST_UID: "${HOST_UID:-1000}"
+        HOST_GID: "${HOST_GID:-1000}"
+    user: "${HOST_UID}:${HOST_GID}"
+    environment:
+      COOKIES_FILE: /var/www/html/storage/app/cookies.txt
+      STATUS_FILE: /var/www/html/storage/app/youtube-cookies-status.json
+      PROFILE_DIR: /profile
+      REFRESH_INTERVAL: "${YOUTUBE_COOKIES_REFRESH_INTERVAL:-3600}"
+      LOGIN_POLL: "${YOUTUBE_COOKIES_LOGIN_POLL:-15}"
+      VNC_PORT: 6080
+    ports:
+      - "${YOUTUBE_COOKIES_VNC_BIND:-127.0.0.1}:${YOUTUBE_COOKIES_VNC_PORT:-6080}:6080"
+    networks:
+      - backend
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - "${STORAGE_APP}/storage/app:/var/www/html/storage/app"
+      - youtube-cookies-profile:/profile
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -184,6 +214,7 @@ services:
 
 volumes:
   redis-data:
+  youtube-cookies-profile:
 
 networks:
   backend:

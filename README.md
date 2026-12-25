@@ -72,6 +72,7 @@ reverse proxy, который направляет запросы на порт 
    YTDLP_AUTO_UPDATE=true
    # YTDLP_UPDATE_CRON="17 */6 * * *"
    # YTDLP_GITHUB_TOKEN=
+   # Optional: managed cookie refresher writes storage/app/cookies.txt automatically.
    # YTDLP_COOKIES_FILE=/var/www/html/storage/app/cookies.txt
    ```
 
@@ -83,11 +84,11 @@ reverse proxy, который направляет запросы на порт 
 
    ```bash
    docker compose --env-file docker/.env -f docker/compose.yaml build
-   docker compose --env-file docker/.env -f docker/compose.yaml up -d postgres redis ytdlp-pot
+   docker compose --env-file docker/.env -f docker/compose.yaml up -d postgres redis ytdlp-pot youtube-cookies
    docker compose --env-file docker/.env -f docker/compose.yaml run --rm --entrypoint bash setup -c 'composer install --no-dev --no-interaction --optimize-autoloader && php artisan key:generate'
    docker compose --env-file docker/.env -f docker/compose.yaml run --rm setup
    docker compose --env-file docker/.env -f docker/compose.yaml run --rm --entrypoint php setup artisan storage:link
-   docker compose --env-file docker/.env -f docker/compose.yaml up -d fpm nginx queue downloads scheduler ytdlp-pot
+   docker compose --env-file docker/.env -f docker/compose.yaml up -d fpm nginx queue downloads scheduler ytdlp-pot youtube-cookies
    ```
 
    Compose содержит healthcheck для PostgreSQL и Redis, поэтому `fpm`, `queue`, `downloads`, `scheduler` и `setup` ждут готовности зависимостей (ошибки `getaddrinfo for redis failed` при старте больше не появляются). Перед setup при необходимости дождаться готовности PostgreSQL (`docker compose ... logs postgres`).
@@ -95,6 +96,29 @@ reverse proxy, который направляет запросы на порт 
    а также пытается автоматически установить свежий yt-dlp (ошибка сети не блокирует
    запуск — останется предыдущий/системный бинарник). Файлы storage и
    bootstrap/cache должны быть доступны на запись HOST_UID/HOST_GID.
+
+   **Однократный вход в YouTube для автообновления cookies.**
+   Контейнер `youtube-cookies` держит постоянный Chromium-профиль (volume
+   `youtube-cookies-profile`) и раз в час сам экспортирует свежие cookies в
+   `storage/app/cookies.txt`. При первом запуске (и если Google позже попросит
+   войти снова) нужно один раз войти вручную через noVNC. Порт noVNC по
+   умолчанию опубликован только на `127.0.0.1:6080`, поэтому откройте SSH-туннель:
+
+   ```bash
+   ssh -L 6080:127.0.0.1:6080 user@your-server
+   ```
+
+   Затем откройте `http://127.0.0.1:6080/vnc.html`, войдите в YouTube отдельным
+   (burner) Google-аккаунтом и не закрывайте окно входа до редиректа на YouTube.
+   В логах `docker compose ... logs -f youtube-cookies` появится
+   `Exported ... YouTube cookies ...`, после чего файл `storage/app/cookies.txt`
+   начнёт использоваться автоматически (явно задавать `YTDLP_COOKIES_FILE` не
+   обязательно). Не используйте этот же Google-аккаунт на других устройствах:
+   Google ротирует сессию, и одна из копий перестаёт работать. Пароль и 2FA не
+   хранятся в контейнере; вход намеренно ручной, чтобы Google не блокировал
+   автоматический логин. Если сессия когда-нибудь истечёт, в статусе появится
+   `waiting_for_login` — повторите вход через тот же noVNC. Проверить состояние:
+   `docker compose ... exec fpm php artisan ytdlp:status`.
 
 3. Настроить HTTPS reverse proxy и зарегистрировать webhook:
 
@@ -120,12 +144,19 @@ reverse proxy, который направляет запросы на порт 
   в личных сообщениях бот показывает кнопки доступных форматов (до 50 МБ) и
   «Аудио (MP3)»; в inline возвращает «Скачать медиа» и «Скачать аудио (MP3)».
   Если экстрактор отдаёт изображение как формат, оно отправляется как фото.
-- **Cookies для закрытого контента**: экспортируйте Netscape cookie-файл,
-  положите, например, в `storage/app/cookies.txt` (права `600`) и укажите
-  `YTDLP_COOKIES_FILE=/var/www/html/storage/app/cookies.txt`. Файл копируется во
-  временный файл на каждый вызов yt-dlp и удаляется после процесса, поэтому
-  параллельные воркеры не перезаписывают общий cookie jar. Используйте отдельный
-  аккаунт: возможна блокировка аккаунта площадкой.
+- **Cookies для закрытого контента / YouTube**: сервис `youtube-cookies`
+  (headless Chromium + noVNC) сам поддерживает авторизованную сессию YouTube и
+  периодически (по умолчанию раз в час) атомарно обновляет
+  `storage/app/cookies.txt`; старый файл не перезаписывается, если сессия не
+  авторизована. Укажите `YOUTUBE_COOKIES_REFRESH_INTERVAL` (секунды) или
+  `YOUTUBE_COOKIES_VNC_PORT` в `docker/.env`. Приложение копирует общий файл во
+  временный файл на каждый вызов yt-dlp и удаляет после процесса, поэтому
+  параллельные воркеры не портят общий cookie jar. Файл подхватывается
+  автоматически; `YTDLP_COOKIES_FILE` нужен только если вы хотите использовать
+  другой путь или обычный ручной экспорт Netscape cookies (например, для других
+  площадок). Используйте отдельный Google-аккаунт: возможна блокировка аккаунта
+  площадкой. Профиль браузера и cookies — секреты: не публикуйте noVNC в интернет
+  без пароля/туннеля.
 - **Impersonation**: в образе установлен `curl_cffi`, поэтому Instagram/TikTok и
   сайты с TLS-фингерпринтом работают без глобального `--impersonate`. При
   необходимости можно задать `YTDLP_GENERIC_IMPERSONATE="safari,chrome"` (добавит
@@ -154,7 +185,7 @@ reverse proxy, который направляет запросы на порт 
 
 Сохранить резервную копию PostgreSQL и `.env`, затем получить новую версию кода.
 Остановить `queue downloads scheduler`, повторить build и `run --rm setup`, затем
-`up -d --force-recreate fpm nginx queue downloads scheduler ytdlp-pot`. Для отката
+`up -d --force-recreate fpm nginx queue downloads scheduler ytdlp-pot youtube-cookies`. Для отката
 восстановить код, образ и совместимую резервную копию БД; миграции автоматически
 не откатываются. Хранить резервные копии вне сервера. Не удалять каталог данных
 PostgreSQL.

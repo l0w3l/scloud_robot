@@ -162,15 +162,37 @@ class YtDlpClient
         return $arguments;
     }
 
+    /**
+     * Path to the shared Netscape cookie file.
+     *
+     * Without an explicit YTDLP_COOKIES_FILE the managed refresher output
+     * (storage/app/cookies.txt) is picked up automatically when present.
+     */
+    public function cookieFilePath(): string
+    {
+        $configured = config('ytdlp.cookies_file');
+        if (is_string($configured) && trim($configured) !== '') {
+            return trim($configured);
+        }
+
+        return storage_path('app/cookies.txt');
+    }
+
     private function copyCookies(): ?string
     {
         $configured = config('ytdlp.cookies_file');
-        if (! is_string($configured) || trim($configured) === '') {
+        $source = $this->cookieFilePath();
+
+        if ($configured !== null && (! is_string($configured) || trim($configured) === '')) {
             return null;
         }
 
-        $source = trim($configured);
-        if (! is_file($source) || ! is_readable($source)) {
+        if ($configured === null) {
+            // Auto-detected default path: absence is normal until the refresher signs in.
+            if (! is_file($source) || ! is_readable($source)) {
+                return null;
+            }
+        } elseif (! is_file($source) || ! is_readable($source)) {
             Log::warning('yt-dlp cookies file is not readable', ['path' => $source]);
 
             return null;
@@ -184,6 +206,7 @@ class YtDlpClient
 
             return null;
         }
+
         @chmod($target, 0600);
 
         return $target;

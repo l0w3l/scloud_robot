@@ -71,8 +71,11 @@ ssh-keygen -t ed25519 -f ./scdl-actions -C github-actions-scdl
 6. Останавливает HTTP и scheduler, ждёт завершения текущих заданий до 1000 секунд,
    останавливает PHP и переключает код на SHA прошедшего CI коммита.
 7. Собирает образы, запускает setup (dependencies/assets/migrations/cache + попытка
-   `ytdlp:update`), пересоздаёт сервисы (включая `ytdlp-pot`) и проверяет локальный
-   `/up` и `php artisan ytdlp:status --json`.
+   `ytdlp:update`), пересоздаёт сервисы (включая `ytdlp-pot` и `youtube-cookies`) и
+   проверяет локальный `/up` и `php artisan ytdlp:status --json`. Volume
+   `youtube-cookies-profile` и `storage/app/cookies.txt` сохраняются между деплоями;
+   однократный вход в YouTube через noVNC нужен только при первом запуске или если
+   Google попросит войти снова (см. README).
 
 **Это деплой с простоем**, включая время сборки образа и установки зависимостей.
 Для первого небольшого VPS это простой воспроизводимый вариант. Для минимального

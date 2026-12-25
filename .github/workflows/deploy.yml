@@ -25,6 +25,8 @@ jobs:
           docker run --rm -e COMPOSER_HOME=/tmp/composer -v "$PWD:/var/www/html" --user "$(id -u):$(id -g)" --entrypoint bash scdl-ci -c 'composer install --no-interaction --prefer-dist && php artisan key:generate && php artisan test && vendor/bin/pint --test && vendor/bin/phpstan analyse --memory-limit=1G'
       - name: Build frontend with locked dependencies
         run: docker run --rm -v "$PWD:/app" -w /app node:24-alpine sh -c 'npm ci --no-fund && npm run build'
+      - name: Test YouTube cookie exporter
+        run: docker run --rm -v "$PWD/docker/youtube-cookies:/app" -w /app node:24-alpine node --test cookies.test.mjs
       - name: Validate deploy files
         run: |
           bash -n scripts/deploy.sh

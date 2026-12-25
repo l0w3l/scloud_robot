@@ -54,6 +54,35 @@ it('passes production yt-dlp tuning flags and isolates cookie copies per process
     }
 });
 
+it('auto-detects the managed cookies file when YTDLP_COOKIES_FILE is unset', function () {
+    $originalStorage = storage_path();
+    $temporaryStorage = sys_get_temp_dir().'/ytdlp-default-cookies-'.uniqid();
+    app()->useStoragePath($temporaryStorage);
+    File::ensureDirectoryExists($temporaryStorage.'/app');
+    file_put_contents($temporaryStorage.'/app/cookies.txt', "# Netscape HTTP Cookie File\n");
+    config(['ytdlp.cookies_file' => null]);
+    Process::fake(['*' => Process::result(output: 'ok')]);
+    $capturedCommand = null;
+
+    try {
+        app(YtDlpClient::class)->run(['-J', '--', 'https://example.com/media']);
+        Process::assertRan(function ($process) use (&$capturedCommand) {
+            $capturedCommand = $process->command;
+
+            return true;
+        });
+        $cookieIndex = array_search('--cookies', $capturedCommand, true);
+        expect($cookieIndex)->not->toBeFalse();
+        $cookieCopy = $capturedCommand[$cookieIndex + 1];
+        expect($cookieCopy)->toBeString()
+            ->and($cookieCopy)->not->toBe($temporaryStorage.'/app/cookies.txt')
+            ->and(is_file($cookieCopy))->toBeFalse();
+    } finally {
+        app()->useStoragePath($originalStorage);
+        File::deleteDirectory($temporaryStorage);
+    }
+});
+
 it('cleans only stale temporary files and preserves fresh media', function () {
     $originalStorage = storage_path();
     $temporaryStorage = sys_get_temp_dir().'/cleanup-'.uniqid();
